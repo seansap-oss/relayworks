@@ -26,7 +26,8 @@ function PackageForm({item,categories,save,busy}) {
     const prices=Object.fromEntries(currencies.map(currency=>[currency,term==='quote'||!form[currency]?null:minorUnits(form[currency])]));
     save('/package',{id:item.id,name:form.name,description:form.description,category:form.category,
       subcategory:form.subcategory,tier:form.tier,term,active:form.active==='on',prices,
-      gstAU:form.gstAU==='on',gstIN:form.gstIN?minorUnits(form.gstIN):0,sac:form.sac},'Package saved.');
+      gstAU:form.gstAU==='on',gstIN:form.gstIN?minorUnits(form.gstIN):0,sac:form.sac,
+      scope:form.scope,receiptLines:form.receiptLines,providerUrl:form.providerUrl,domainOptions:form.domainOptions==='on'},'Package saved.');
   }}>
     <h2>{item.id?'Edit package':'New package'}</h2>
     <label>Package name<input name="name" required maxLength={90} defaultValue={item.name}/></label>
@@ -36,6 +37,10 @@ function PackageForm({item,categories,save,busy}) {
     </div>
     <datalist id="category-options">{categories.map(category=><option value={category} key={category}/>)}</datalist>
     <label>Description<textarea name="description" maxLength={650} required rows={3} defaultValue={item.description}/></label>
+    <label>Included scope, one item per line<textarea name="scope" maxLength={880} rows={4} defaultValue={(item.scope||[]).join('\n')} placeholder="DNS configuration&#10;Email routing&#10;Handover and documentation"/></label>
+    <label>Recommended provider link (optional)<input name="providerUrl" type="url" maxLength={450} defaultValue={item.providerUrl} placeholder="https://…"/></label>
+    <label className="checkbox"><input name="domainOptions" type="checkbox" defaultChecked={item.domainOptions??item.category==='Domains & DNS'}/> Ask for domain, years and DNS configuration at checkout</label>
+    <label>Package receipt lines, one per line<textarea name="receiptLines" maxLength={500} rows={3} defaultValue={(item.receiptLines||[]).join('\n')} /></label>
     <div className="two"><label>Service tier<select name="tier" defaultValue={item.tier||''}><option value="">No tier</option><option>Basic</option><option>Medium</option><option>Custom</option></select></label>
     <label>Billing<select value={term} onChange={event=>setTerm(event.target.value)}><option value="one-time">One-time</option><option value="month">One month</option><option value="year">One year</option><option value="quote">Custom quote</option></select></label></div>
     {term!=='quote'&&<fieldset><legend>Prices</legend><div className="two">{currencies.map(code=><label key={code}>{code}<input name={code} inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" placeholder="Quote only" defaultValue={item.prices[code]?String(item.prices[code]/100):''}/></label>)}</div><p className="quiet">Leave a currency blank to offer a quote in that currency.</p></fieldset>}
@@ -125,6 +130,9 @@ function Fulfilment({orders,save,busy}) {
       <p>{order.customer} · {order.email}</p>
       <p className="quiet">{order.id} · {methods[order.method]}{order.amount&&' · '+money(order.amount,order.currency)}</p>
       {order.note&&<p className="order-note">{order.note}</p>}
+      {order.domain&&<p className="quiet">Domain: {order.domain}{order.years?' · '+order.years+' year(s) requested':''}</p>}
+      {order.configuration&&<p className="order-note">Configuration: {order.configuration}</p>}
+      {!!order.scope?.length&&<ul className="package-scope">{order.scope.map((entry,index)=><li key={index}>{entry}</li>)}</ul>}
       {order.bank&&<p className="quiet">Transfer destination on this order: {order.bank.name}{order.bank.bsb?' · BSB '+order.bank.bsb+' · Account ending '+order.bank.number.slice(-4):''}{order.bank.payid?' · PayID '+order.bank.payid:''}</p>}
       {order.upi&&<p className="quiet">UPI destination on this order: {order.upi.name} · {order.upi.id}</p>}
       {!!order.tax?.lines.length&&<p className="quiet">{order.tax.lines.map(line=>line.label+' '+money(line.amount,order.currency)).join(' · ')}</p>}
@@ -139,6 +147,18 @@ function Fulfilment({orders,save,busy}) {
       {order.status==='paid'&&<div><p className="quiet">Receipt email: {order.receipt}</p>{order.receipt==='pending'&&<button className="btn outline" disabled={busy} onClick={()=>save('/receipt',{id:order.id},'Receipt delivery checked.')}>Retry receipt</button>}</div>}
     </article>)}
   </section>;
+}
+function ReceiptTemplate({info,save,busy}){
+  return <form className="form admin-card" onSubmit={event=>{
+    event.preventDefault();
+    save('/receipt-template',Object.fromEntries(new FormData(event.currentTarget)),'Receipt template saved.');
+  }}>
+    <h2>Receipt template</h2>
+    <p className="quiet">Add service notes, contact details, or reference labels for new receipts. Payment amounts and tax are recorded separately.</p>
+    <label>Extra lines, one per line<textarea name="lines" rows={5} maxLength={500} defaultValue={(info.lines||[]).join('\n')}/></label>
+    <label>Footer note<textarea name="footer" rows={3} maxLength={180} defaultValue={info.footer}/></label>
+    <button className="btn primary" disabled={busy}>Save receipt template</button>
+  </form>;
 }
 export default function Admin(){
   const [panel,setPanel]=useState('cat');
@@ -177,7 +197,7 @@ export default function Admin(){
         {data.packages.map(item=><button key={item.id} className={'package-row '+(editing===item.id?'selected':'')} onClick={()=>setEditing(item.id)}><strong>{item.name}</strong><span>{item.category}{item.subcategory?' / '+item.subcategory:''}{item.active?'':' · Hidden'}</span></button>)}
       </section><PackageForm key={editing+JSON.stringify(data.packages.find(item=>item.id===editing))} item={data.packages.find(item=>item.id===editing)||empty} categories={[...new Set(data.packages.map(item=>item.category))]} save={save} busy={busy}/></div>}
       {panel==='pay'&&<div className="admin-grid"><div className="admin-card stack"><h2>Enabled methods</h2>{currencies.map(currency=><div key={currency} className="order"><strong>{currency}</strong><span>{data.methods[currency].map(method=>methods[method]).join(', ')||'Quote only'}</span></div>)}<p className="quiet">Configure provider credentials and the sender address on the server.</p></div><div className="stack"><BankForm key={JSON.stringify(data.bank)} info={data.bank} save={save} busy={busy}/><UpiForm key={data.upi.id+Boolean(data.upi.qr)} info={data.upi} save={save} busy={busy}/></div></div>}
-      {panel==='tax'&&<TaxForm key={JSON.stringify(data.tax)} info={data.tax} save={save} busy={busy}/>}
+      {panel==='tax'&&<div className="admin-grid"><TaxForm key={JSON.stringify(data.tax)} info={data.tax} save={save} busy={busy}/><ReceiptTemplate key={JSON.stringify(data.receipt)} info={data.receipt} save={save} busy={busy}/></div>}
       {panel==='orders'&&<Fulfilment orders={data.orders} save={save} busy={busy}/>}
     </>}
   </main></>;

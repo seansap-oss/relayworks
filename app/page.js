@@ -38,12 +38,13 @@ function Modal({title,close,children}){
     <div className="dialog-body">{children}</div>
   </dialog>;
 }
-function Cart({item,currency,options,quoteOnly,initialNote,done}) {
+function Cart({item,currency,options,quoteOnly,initialNote,initialDomain,available,done}) {
   const quote=item.term==='quote'||quoteOnly;
   const [method,setMethod]=useState(quote?'quote':options[0]||'quote');
   const [feedback,setFeedback]=useState('');
   const [busy,setBusy]=useState(false);
   const [market,setMarket]=useState(currency==='INR'?'IN':currency==='AUD'?'AU':'OTHER');
+  const domainOptions=item.domainOptions??item.category==='Domains & DNS';
   async function submit(event) {
     event.preventDefault();
     setBusy(true);setFeedback('');
@@ -59,6 +60,8 @@ function Cart({item,currency,options,quoteOnly,initialNote,done}) {
   return <form className="form" onSubmit={submit}>
     <div className="summary"><strong>{item.name}{item.tier?' · '+item.tier:''}</strong><strong>{method==='quote'?'Custom quote':money(item.prices[currency],currency)}</strong></div>
     <p className="quiet">Guest checkout. The price covers the RelayWorks service and includes GST where applicable. We quote any provider charges for approval.</p>
+    {!!item.scope?.length&&<ul className="package-scope">{item.scope.map((entry,index)=><li key={index}>{entry}</li>)}</ul>}
+    {item.providerUrl&&<a className="link provider-link" href={item.providerUrl} target="_blank" rel="noopener noreferrer">View recommended provider</a>}
     <div className="two"><label>Your name<input name="name" required autoComplete="name" maxLength={100}/></label><label>Receipt email<input name="email" type="email" required autoComplete="email" maxLength={254}/></label></div>
     {quote||!options.length?null:<label>Payment method<select value={method} onChange={event=>setMethod(event.target.value)}>{[...options,'quote'].map(option=><option key={option} value={option}>{labels[option]}</option>)}</select></label>}
     {method!=='quote'&&<>
@@ -67,13 +70,17 @@ function Cart({item,currency,options,quoteOnly,initialNote,done}) {
       <label>Billing address<input name="address" required maxLength={200}/></label><label>Customer GSTIN (optional)<input name="taxId" maxLength={15}/></label></>}
       {market==='AU'&&<label>Customer ABN (optional)<input name="taxId" inputMode="numeric" pattern="[0-9 ]{11,14}" maxLength={14}/></label>}
     </>}
-    {method==='quote'?<label>Tell us what you need<textarea name="note" required rows={4} maxLength={1000} defaultValue={initialNote}/></label>:<label>Project details (optional)<textarea name="note" rows={2} maxLength={1000} defaultValue={initialNote}/></label>}
-    {!quote&&!options.length&&<p className="notice">Online checkout is unavailable in {currency}. You can still send a quote request.</p>}
+    {domainOptions&&<>
+      <div className="two"><label>Domain name<input name="domain" placeholder="yourbusiness.com" maxLength={253} defaultValue={initialDomain}/></label><label>Registration term (years)<input name="years" type="number" min="1" max="10" step="1" placeholder="e.g. 2 or 5"/></label></div>
+      <label>Domain and DNS configuration<textarea name="configuration" rows={3} maxLength={800} placeholder="Nameservers, DNS records, email, SSL, hosting or other setup"/></label>
+    </>}
+    {method==='quote'?<label>Tell us what you need<textarea name="note" required={!domainOptions} rows={4} maxLength={1000} defaultValue={initialNote}/></label>:<label>Project details (optional)<textarea name="note" rows={2} maxLength={1000} defaultValue={initialNote}/></label>}
+    {!available?<p className="notice">Order submissions are awaiting store setup. You can still review this package and its options.</p>:!quote&&!options.length&&<p className="notice">Request a quote for this service while payment setup is pending.</p>}
     {method==='bank'&&<p className="quiet">You’ll receive transfer instructions and an order reference. We email the receipt after matching your payment to the order.</p>}
     {method==='upi'&&<p className="quiet">Scan the order's QR code or enter the merchant UPI ID. Your receipt will be available after we confirm the credit.</p>}
     {method!=='quote'&&item.term!=='one-time'&&<p className="quiet">Covers one {item.term}. Renewals are billed separately.</p>}
     {feedback&&<p className="error" role="alert">{feedback}</p>}
-    <button className="btn primary" disabled={busy}>{busy?'Working…':method==='quote'?'Send quote request':method==='bank'?'Get transfer instructions':method==='upi'?'Show UPI details':'Continue to payment'}</button>
+    <button className="btn primary" disabled={busy||!available}>{busy?'Working…':method==='quote'?'Send quote request':method==='bank'?'Get transfer instructions':method==='upi'?'Show UPI details':'Continue to payment'}</button>
   </form>;
 }
 function Order({order,accessKey,refresh,error}){
@@ -82,6 +89,8 @@ function Order({order,accessKey,refresh,error}){
   return <div className="stack">
     <p className="notice"><strong>{status[order.status]}</strong>{paid&&<><br/>RelayWorks has received your payment. We’ll email your product access or next steps to the address you provided as soon as it’s ready.</>}</p>
     <div className="receipt"><dl><dt>Order</dt><dd>{order.id}</dd><dt>Service</dt><dd>{order.name}</dd>
+      {order.domain&&<ReceiptLine label="Domain" value={order.domain}/>}
+      {order.years&&<ReceiptLine label="Requested term" value={order.years+(order.years===1?' year':' years')}/>}
       {!!order.tax?.lines.length&&<><dt>Service fee before GST</dt><dd>{money(order.tax.subtotal,order.currency)}</dd>{order.tax.lines.map(line=><ReceiptLine key={line.label} label={line.label} value={money(line.amount,order.currency)}/>)}</>}
       {order.amount!==null&&<><dt>{paid?'Amount received':'Total'}</dt><dd>{money(order.amount,order.currency)}</dd></>}
       {paid&&<><dt>Receipt email</dt><dd>{order.receipt==='preview'?'Simulated in demo mode':order.receipt==='sent'?'Accepted by email provider':'Pending delivery'}</dd></>}
@@ -100,6 +109,15 @@ function Order({order,accessKey,refresh,error}){
   </div>;
 }
 function ReceiptLine({label,value}){return <><dt>{label}</dt><dd>{value}</dd></>;}
+function CopyrightShortcut(){
+  const hold=useRef(null);
+  function stop(){clearTimeout(hold.current);hold.current=null;}
+  function start(){if(!hold.current)hold.current=setTimeout(()=>window.location.assign('/admin'),5000);}
+  useEffect(()=>stop,[]);
+  return <button type="button" className="copyright-shortcut" aria-label="Copyright" onContextMenu={event=>event.preventDefault()}
+    onPointerDown={event=>{if(event.button===0)start();}} onPointerUp={stop} onPointerCancel={stop} onPointerLeave={stop} onBlur={stop}
+    onKeyDown={event=>{if(event.key===' '||event.key==='Enter'){event.preventDefault();start();}}} onKeyUp={stop}>©</button>;
+}
 export default function Store() {
   const [catalog,setCatalog]=useState({packages:[],methods:{},demo:false});
   const [currency,setCurrency]=useState('AUD');
@@ -131,8 +149,8 @@ export default function Store() {
   const categories=[...new Set(catalog.packages.map(item=>item.category))];
   const subcategories=[...new Set(catalog.packages.filter(item=>item.category===category).map(item=>item.subcategory).filter(Boolean))];
   const shown=catalog.packages.filter(item=>(!category||item.category===category)&&(!subcategory||item.subcategory===subcategory));
-  function choose(item,note=''){
-    if(item&&!catalog.preview)setPanel({type:'cart',item,note});
+  function choose(item,note='',domain=''){
+    if(item)setPanel({type:'cart',item,note,domain});
   }
   async function openOrder(key){
     setPanel(current=>current?.key===key?current:{type:'order',key});
@@ -154,10 +172,9 @@ export default function Store() {
    <div className="actions"><Currency value={currency} change={setCurrency}/><button className="btn outline" onClick={dashboard}>Orders</button></div></div></header>
    <main>
     {catalog.demo&&<div className="demo-band">Demo mode · Payments and receipt emails are simulated.</div>}
-    {catalog.preview&&<div className="demo-band">Storefront preview · Online ordering is currently unavailable.</div>}
     <section className="hero"><div className="wrap hero-grid"><div><div className="eyebrow">IT consulting, setup &amp; support</div>
     <h1>Get the right setup.<br/><span>We’ll get it running.</span></h1><p>Tell us what you need. We’ll recommend the right hosting, domain, software or AV equipment, help you source it, and handle the configuration. You approve the costs before we start.</p>
-    <div className="actions"><a className="btn primary" href="#services">Explore service packages</a>{!catalog.preview&&<button className="btn outline" onClick={()=>choose(catalog.packages.find(item=>item.id==='av-consult')||catalog.packages.find(item=>item.term==='quote'))}>Discuss your project</button>}</div></div>
+    <div className="actions"><a className="btn primary" href="#services">Explore service packages</a><button className="btn outline" onClick={()=>choose(catalog.packages.find(item=>item.id==='av-consult')||catalog.packages.find(item=>item.term==='quote'))}>Discuss your project</button></div></div>
     <div className="hero-visual"><div className="launch-card" aria-label="How a RelayWorks project runs">
       <div className="launch-head"><div><span>How we work</span><h2>Your launch plan</h2></div><span className="launch-flow" aria-hidden="true"><i/><i/><i/></span></div>
       {launchSteps.map(([stage,title,description])=><div className="launch-row" key={stage}><span className={'stage-dot '+stage.toLowerCase()} aria-hidden="true"/><div><strong>{title}</strong><p>{description}</p></div><span className="stage-name">{stage}</span></div>)}
@@ -171,22 +188,22 @@ export default function Store() {
       const price=item.prices[currency];
       return <article key={item.id} className="card"><div className="category-label"><span>{item.subcategory||item.category}</span>{item.tier&&<span className={'tier '+item.tier.toLowerCase()}>{item.tier}</span>}</div><h3>{item.name}</h3><p>{item.description}</p>
         <div className="price">{price?money(price,currency):'Custom quote'} {price&&<small>{item.term==='one-time'?'one-time':'/ '+item.term}</small>}</div>
-        {!catalog.preview&&<button className={'btn '+(item.id==='hosting'?'primary':'outline')} onClick={()=>choose(item)} aria-label={(price?'Select package for ':'Request a quote for ')+item.name}>{price?'Select package':'Request a quote'}<span aria-hidden="true">+</span></button>}
+        <button className={'btn '+(item.id==='hosting'?'primary':'outline')} onClick={()=>choose(item)} aria-label={(price?'Purchase ':'Request a quote for ')+item.name}>{price?'Purchase':'Request a quote'}<span aria-hidden="true">+</span></button>
       </article>;
     })}</div></section>
     <section className="wrap domain" id="domains"><div><h2>Find your domain</h2><p>Share a name. We’ll check availability, recommend a registrar, and help you register, transfer, or connect it.</p></div>
-    {!catalog.preview&&<div className="form-side"><form onSubmit={event=>{
+    <div className="form-side"><form onSubmit={event=>{
       event.preventDefault();
       const host=domain.trim().toLowerCase();
       if(!/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)){setProblem('Enter a domain such as yourbusiness.com.');return;}
       const item=catalog.packages.find(entry=>entry.id==='domain');
       if(!item){setProblem('Domain registration is currently unavailable.');return;}
-      setProblem('');choose(item,'Please check registration or transfer for '+host+'.');
+      setProblem('');choose(item,'Please check registration or transfer.',host);
     }}><input aria-label="Domain name" placeholder="yourbusiness.com" value={domain} onChange={event=>setDomain(event.target.value)} required/><button className="btn primary">Request a check</button></form>
-    {problem&&<p className="error" role="alert">{problem}</p>}</div>}</section>
+    {problem&&<p className="error" role="alert">{problem}</p>}</div></section>
    </main>
-   <footer className="footer"><div className="wrap foot"><Brand/><a className="link" href="/admin">Admin</a></div></footer>
-   {cart&&<Modal close={()=>setPanel(null)} title={cart.prices[currency]?'Checkout':'Request a quote'}><Cart key={cart.id} item={cart} currency={currency} options={catalog.methods[currency]||[]} quoteOnly={!cart.prices[currency]} initialNote={panel.note} done={(key,order)=>setPanel({type:'order',key,order})}/></Modal>}
+   <footer className="footer"><div className="wrap foot"><Brand/><div className="quiet"><CopyrightShortcut/> RelayWorks</div></div></footer>
+   {cart&&<Modal close={()=>setPanel(null)} title={cart.prices[currency]?'Checkout':'Request a quote'}><Cart key={cart.id} item={cart} currency={currency} options={catalog.methods[currency]||[]} quoteOnly={!cart.prices[currency]} initialNote={panel.note} initialDomain={panel.domain} available={!catalog.preview} done={(key,order)=>setPanel({type:'order',key,order})}/></Modal>}
    {panel?.type==='order'&&<Modal close={()=>setPanel(null)} title={panel.order?.status==='paid'?'Payment receipt':'Order details'}><Order order={panel.order} accessKey={panel.key} error={panel.error} refresh={()=>openOrder(panel.key)}/></Modal>}
    {panel?.type==='dashboard'&&<Modal close={()=>setPanel(null)} title="Your orders"><div className="stack">{panel.orders.length?panel.orders.map(order=><div className="order" key={order.key}><div><strong>{order.name}</strong><div className="quiet">{status[order.status]} · {order.id}</div></div><button className="btn outline" onClick={()=>openOrder(order.key)}>View</button></div>):<p className="empty">Orders placed in this browser appear here.</p>}</div></Modal>}
   </>;

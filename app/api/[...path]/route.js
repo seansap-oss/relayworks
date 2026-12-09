@@ -13,10 +13,11 @@ export const dynamic='force-dynamic';
 const json=(value,status=200)=>NextResponse.json(value,{status,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
 const error=(message,status=400)=>json({error:message},status);
 const str=(value,max=120)=>typeof value==='string'?value.trim().slice(0,max):'';
+const lines=(value,count,width)=>str(value,2500).split(/\r?\n/).map(line=>line.trim().slice(0,width)).filter(Boolean).slice(0,count);
 const emailOk=value=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 const publicOrder=row=>{
   const data=details(row);
-  return {id:row.id,name:data.name,status:row.status,amount:data.amount,currency:data.currency,term:data.term,
+  return {id:row.id,name:data.name,status:row.status,amount:data.amount,currency:data.currency,term:data.term,domain:data.domain,years:data.years,
     method:data.method,bank:row.status==='pending'?data.bank:undefined,upi:row.status==='pending'?data.upi:undefined,
     tax:data.tax?{subtotal:data.tax.subtotal,lines:data.tax.lines}:undefined,paidAt:row.paid_at,
     receipt:row.receipt_id?(row.receipt_id==='preview'?'preview':'sent'):'pending'};
@@ -62,14 +63,23 @@ export async function GET(req,{params}) {
       ...publicOrder(row),...details(row),id:row.id,status:row.status,paidAt:row.paid_at,
       receipt:row.receipt_id?(row.receipt_id==='preview'?'preview':'sent'):'pending'
     }));
-    return json({packages:await packages(),bank:await bank(),upi:await setting('upi'),tax:await setting('tax'),orders,methods:await enabled(),demo:demo()});
+    return json({packages:await packages(),bank:await bank(),upi:await setting('upi'),tax:await setting('tax'),receipt:await setting('receipt'),orders,methods:await enabled(),demo:demo()});
   }
   return error('Page not found.',404);
 }
 function validatePackage(body) {
   const pack={id:str(body.id,80)||randomUUID(),name:str(body.name,90),category:str(body.category,60),
     subcategory:str(body.subcategory,60),description:str(body.description,650),term:body.term,active:body.active===true,prices:{},
-    tier:str(body.tier,20),gstAU:body.gstAU===true,gstIN:body.gstIN??0,sac:str(body.sac,8)};
+    tier:str(body.tier,20),gstAU:body.gstAU===true,gstIN:body.gstIN??0,sac:str(body.sac,8),
+    domainOptions:body.domainOptions===true,scope:lines(body.scope,8,110),receiptLines:lines(body.receiptLines,5,100),
+    providerUrl:str(body.providerUrl,450)};
+  if(pack.providerUrl){
+    try {
+      const url=new URL(pack.providerUrl);
+      if(url.protocol!=='https:'||url.username||url.password)return null;
+      pack.providerUrl=url.href;
+    } catch {return null;}
+  }
   if(!pack.name||!pack.category||!pack.description||!['one-time','month','year','quote'].includes(pack.term)||!/^[a-z0-9-]+$/.test(pack.id)) return null;
   if(!['','Basic','Medium','Custom'].includes(pack.tier)||!Number.isInteger(pack.gstIN)||pack.gstIN<0||pack.gstIN>4000||
     (pack.gstIN&&!/^\d{4,8}$/.test(pack.sac))) return null;
@@ -90,9 +100,15 @@ async function order(req,body) {
   const name=str(body.name,100);
   if(!item||!currencies.includes(currency)||!emailOk(email)||!name) return error('Check the package and your contact details.');
   const note=str(body.note,1000);
+  const wantsDomain=item.domainOptions??item.category==='Domains & DNS';
+  const domain=wantsDomain?str(body.domain,253).toLowerCase():'';
+  const years=wantsDomain&&body.years?Number(body.years):null;
+  const configuration=wantsDomain?str(body.configuration,800):'';
+  if(domain&&!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain))return error('Enter a valid domain name.');
+  if(years!==null&&(!domain||!Number.isInteger(years)||years<1||years>10))return error('Enter the domain and a registration term of 1–10 years.');
   const quote=item.term==='quote'||body.method==='quote';
   const amount=quote?null:item.prices[currency];
-  if(quote&&!note) return error('Describe your request.');
+  if(quote&&!note&&!domain&&!configuration) return error('Describe your request.');
   if(!quote&&(!amount||!(await methods(currency)).includes(body.method))) return error('This payment option is unavailable.');
   const mode=quote?'quote':body.method;
   const id='RW-'+randomUUID().replace(/-/g,'').slice(0,16).toUpperCase();
@@ -105,7 +121,9 @@ async function order(req,body) {
     catch(err){return error(err.message);}
   }
   const upi=mode==='upi'?await setting('upi'):null;
+  const template=await setting('receipt');
   const data={product:item.id,name:item.name,tier:item.tier,term:item.term,currency,amount,email,customer:name,note,method:mode,billing,tax,
+    domain,years,configuration,scope:item.scope,receiptLines:[...(item.receiptLines||[]),...(template.lines||[])],receiptFooter:template.footer,
     bank:mode==='bank'?await bank():undefined,upi:upi?{id:upi.id,name:upi.name}:undefined};
   await run('INSERT INTO orders(id,token,data,status,created_at) VALUES (?,?,?,?,?)',id,hash(key),JSON.stringify(data),quote?'quote':'pending',new Date().toISOString());
   if(mode==='stripe'||mode==='razorpay') {
@@ -180,6 +198,11 @@ export async function POST(req,{params}) {
     if(account.name&&!account.payid&&!account.bsb) return error('Enter a PayID or BSB and account number, or clear all fields to disable transfers.');
     await saveSetting('bank',account);
     await audit('bank details changed','AUD payments');
+    return json({ok:true});
+  }
+  if(path==='admin/receipt-template'){
+    await saveSetting('receipt',{lines:lines(body.lines,5,100),footer:str(body.footer,180)});
+    await audit('receipt template updated','receipt');
     return json({ok:true});
   }
   if(path==='admin/upi'||path==='admin/tax') {
