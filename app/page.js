@@ -4,7 +4,7 @@ import { currencies, money } from '../lib/catalog.mjs';
 import { states } from '../lib/tax.mjs';
 
 const labels={bank:'Australian bank transfer (PayID / BSB)',upi:'UPI ID or QR',stripe:'Card via Stripe',razorpay:'Razorpay India',demo:'Simulated payment',quote:'Request a quote'};
-const status={pending:'Awaiting payment verification',paid:'Payment received',quote:'Quote requested','checkout-error':'Checkout unavailable'};
+const status={pending:'Awaiting payment verification',paid:'Payment received',quote:'Quote requested',offered:'Quote ready to review','checkout-error':'Checkout unavailable'};
 const launchSteps=[
   ['Research','Choose what fits','We shortlist providers and explain the costs.'],
   ['Setup','Configure the essentials','We connect your domain, hosting and tools.'],
@@ -38,12 +38,20 @@ function Modal({title,close,children}){
     <div className="dialog-body">{children}</div>
   </dialog>;
 }
+function BillingFields({currency}) {
+  const [market,setMarket]=useState(currency==='INR'?'IN':currency==='AUD'?'AU':'OTHER');
+  return <>
+    <label>Billing country<select name="market" value={market} onChange={event=>setMarket(event.target.value)}><option value="AU">Australia</option><option value="IN">India</option><option value="OTHER">Other</option></select></label>
+    {market==='IN'&&<><label>Billing state or union territory<select name="state" required defaultValue=""><option value="" disabled>Select state or territory</option>{states.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label>
+    <label>Billing address<input name="address" required maxLength={200}/></label><label>Customer GSTIN (optional)<input name="taxId" maxLength={15}/></label></>}
+    {market==='AU'&&<label>Customer ABN (optional)<input name="taxId" inputMode="numeric" pattern="[0-9 ]{11,14}" maxLength={14}/></label>}
+  </>;
+}
 function Cart({item,currency,options,quoteOnly,initialNote,initialDomain,available,done}) {
   const quote=item.term==='quote'||quoteOnly;
   const [method,setMethod]=useState(quote?'quote':options[0]||'quote');
   const [feedback,setFeedback]=useState('');
   const [busy,setBusy]=useState(false);
-  const [market,setMarket]=useState(currency==='INR'?'IN':currency==='AUD'?'AU':'OTHER');
   const domainOptions=item.domainOptions??item.category==='Domains & DNS';
   async function submit(event) {
     event.preventDefault();
@@ -64,12 +72,7 @@ function Cart({item,currency,options,quoteOnly,initialNote,initialDomain,availab
     {item.providerUrl&&<a className="link provider-link" href={item.providerUrl} target="_blank" rel="noopener noreferrer">View recommended provider</a>}
     <div className="two"><label>Your name<input name="name" required autoComplete="name" maxLength={100}/></label><label>Receipt email<input name="email" type="email" required autoComplete="email" maxLength={254}/></label></div>
     {quote||!options.length?null:<label>Payment method<select value={method} onChange={event=>setMethod(event.target.value)}>{[...options,'quote'].map(option=><option key={option} value={option}>{labels[option]}</option>)}</select></label>}
-    {method!=='quote'&&<>
-      <label>Billing country<select name="market" value={market} onChange={event=>setMarket(event.target.value)}><option value="AU">Australia</option><option value="IN">India</option><option value="OTHER">Other</option></select></label>
-      {market==='IN'&&<><label>Billing state or union territory<select name="state" required defaultValue=""><option value="" disabled>Select state or territory</option>{states.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label>
-      <label>Billing address<input name="address" required maxLength={200}/></label><label>Customer GSTIN (optional)<input name="taxId" maxLength={15}/></label></>}
-      {market==='AU'&&<label>Customer ABN (optional)<input name="taxId" inputMode="numeric" pattern="[0-9 ]{11,14}" maxLength={14}/></label>}
-    </>}
+    {method!=='quote'&&<BillingFields currency={currency}/>}
     {domainOptions&&<>
       <div className="two"><label>Domain name<input name="domain" placeholder="yourbusiness.com" maxLength={253} defaultValue={initialDomain}/></label><label>Registration term (years)<input name="years" type="number" min="1" max="10" step="1" placeholder="e.g. 2 or 5"/></label></div>
       <label>Domain and DNS configuration<textarea name="configuration" rows={3} maxLength={800} placeholder="Nameservers, DNS records, email, SSL, hosting or other setup"/></label>
@@ -83,7 +86,26 @@ function Cart({item,currency,options,quoteOnly,initialNote,initialDomain,availab
     <button className="btn primary" disabled={busy||!available}>{busy?'Working…':method==='quote'?'Send quote request':method==='bank'?'Get transfer instructions':method==='upi'?'Show UPI details':'Continue to payment'}</button>
   </form>;
 }
-function Order({order,accessKey,refresh,error}){
+function QuoteCheckout({order,accessKey,accepted}){
+  const [feedback,setFeedback]=useState('');
+  const [busy,setBusy]=useState(false);
+  if(!order.methods?.length)return <p className="notice">No payment method is available for this quote yet.</p>;
+  return <form className="form" onSubmit={async event=>{
+    event.preventDefault();setBusy(true);setFeedback('');
+    try {
+      const data=await api('order/accept',{...Object.fromEntries(new FormData(event.currentTarget)),token:accessKey});
+      if(data.url)window.location.assign(data.url);
+      else accepted(data.order);
+    }catch(err){setFeedback(err.message);}
+    finally{setBusy(false);}
+  }}>
+    <label>Payment method<select name="method">{order.methods.map(method=><option key={method} value={method}>{labels[method]}</option>)}</select></label>
+    <BillingFields currency={order.currency}/>
+    {feedback&&<p role="alert" className="error">{feedback}</p>}
+    <button className="btn primary" disabled={busy}>{busy?'Opening payment…':'Accept quote and continue to payment'}</button>
+  </form>;
+}
+function Order({order,accessKey,refresh,error,accepted}){
   if(!order)return <p className={error?'error':'quiet'}>{error||'Loading order…'}</p>;
   const paid=order.status==='paid';
   return <div className="stack">
@@ -95,6 +117,10 @@ function Order({order,accessKey,refresh,error}){
       {order.amount!==null&&<><dt>{paid?'Amount received':'Total'}</dt><dd>{money(order.amount,order.currency)}</dd></>}
       {paid&&<><dt>Receipt email</dt><dd>{order.receipt==='preview'?'Simulated in demo mode':order.receipt==='sent'?'Accepted by email provider':'Pending delivery'}</dd></>}
     </dl></div>
+    {order.status==='offered'&&<>
+      <div className="receipt"><strong>Included scope</strong><ul className="package-scope">{order.scope?.map((line,index)=><li key={index}>{line}</li>)}</ul></div>
+      <QuoteCheckout order={order} accessKey={accessKey} accepted={accepted}/>
+    </>}
     {order.bank&&<div className="receipt">
       <h3>Australian bank transfer</h3><p>Check the payee name in your banking app and use the order ID as your reference.</p>
       <dl><dt>Payee</dt><dd>{order.bank.name}</dd>{order.bank.payid&&<><dt>PayID</dt><dd>{order.bank.payid}</dd></>}
@@ -104,7 +130,8 @@ function Order({order,accessKey,refresh,error}){
       <div className="upi-preview"><img src={'/api/upi-qr?token='+encodeURIComponent(accessKey)} alt="UPI QR for this order" width="164" height="164"/><dl><dt>Payee</dt><dd>{order.upi.name}</dd><dt>UPI ID</dt><dd>{order.upi.id}</dd></dl></div>
     </div>}
     <div className="order-actions no-print">{paid&&<a className="btn primary" href={'/api/receipt?token='+encodeURIComponent(accessKey)} download>Download receipt PDF</a>}
-      {!paid&&order.status==='pending'&&<button className="btn outline" onClick={refresh}>Check payment status</button>}</div>
+      {order.checkoutUrl&&<a className="btn primary" href={order.checkoutUrl}>Continue to payment</a>}
+      {!paid&&['pending','quote'].includes(order.status)&&<button className="btn outline" onClick={refresh}>{order.status==='quote'?'Check quote status':'Check payment status'}</button>}</div>
     {error&&<p className="error" role="alert">{error}</p>}
   </div>;
 }
@@ -164,7 +191,9 @@ export default function Store() {
     const orders=await Promise.all(remembered().map(async key=>{
       try{return {key,...await api('order?token='+encodeURIComponent(key))};}catch{return null;}
     }));
-    setPanel(current=>current?.type==='dashboard'?{...current,orders:orders.filter(Boolean)}:current);
+    const unique=new Map();
+    for(const order of orders)if(order&&!unique.has(order.id))unique.set(order.id,order);
+    setPanel(current=>current?.type==='dashboard'?{...current,orders:[...unique.values()]}:current);
   }
   const cart=panel?.type==='cart'?panel.item:null;
   return <>
@@ -204,7 +233,7 @@ export default function Store() {
    </main>
    <footer className="footer"><div className="wrap foot"><Brand/><div className="quiet"><CopyrightShortcut/> RelayWorks</div></div></footer>
    {cart&&<Modal close={()=>setPanel(null)} title={cart.prices[currency]?'Checkout':'Request a quote'}><Cart key={cart.id} item={cart} currency={currency} options={catalog.methods[currency]||[]} quoteOnly={!cart.prices[currency]} initialNote={panel.note} initialDomain={panel.domain} available={!catalog.preview} done={(key,order)=>setPanel({type:'order',key,order})}/></Modal>}
-   {panel?.type==='order'&&<Modal close={()=>setPanel(null)} title={panel.order?.status==='paid'?'Payment receipt':'Order details'}><Order order={panel.order} accessKey={panel.key} error={panel.error} refresh={()=>openOrder(panel.key)}/></Modal>}
+   {panel?.type==='order'&&<Modal close={()=>setPanel(null)} title={panel.order?.status==='paid'?'Payment receipt':'Order details'}><Order order={panel.order} accessKey={panel.key} error={panel.error} refresh={()=>openOrder(panel.key)} accepted={order=>setPanel({...panel,order})}/></Modal>}
    {panel?.type==='dashboard'&&<Modal close={()=>setPanel(null)} title="Your orders"><div className="stack">{panel.orders.length?panel.orders.map(order=><div className="order" key={order.key}><div><strong>{order.name}</strong><div className="quiet">{status[order.status]} · {order.id}</div></div><button className="btn outline" onClick={()=>openOrder(order.key)}>View</button></div>):<p className="empty">Orders placed in this browser appear here.</p>}</div></Modal>}
   </>;
 }

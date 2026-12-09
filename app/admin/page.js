@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { currencies, money } from '../../lib/catalog.mjs';
 
-const status={pending:'Awaiting payment',paid:'Payment received',quote:'Quote requested','checkout-error':'Checkout error'};
+const status={pending:'Awaiting payment',paid:'Payment received',quote:'Quote requested',offered:'Quote ready to share','checkout-error':'Checkout error'};
 const methods={bank:'Bank transfer',upi:'UPI direct transfer',demo:'Demo payment',razorpay:'Razorpay',stripe:'Stripe',quote:'Quote'};
 const empty={name:'',description:'',category:'',subcategory:'',term:'one-time',active:true,prices:{}};
 function minorUnits(value) {
@@ -133,6 +133,7 @@ function Fulfilment({orders,save,busy}) {
       {order.domain&&<p className="quiet">Domain: {order.domain}{order.years?' · '+order.years+' year(s) requested':''}</p>}
       {order.configuration&&<p className="order-note">Configuration: {order.configuration}</p>}
       {!!order.scope?.length&&<ul className="package-scope">{order.scope.map((entry,index)=><li key={index}>{entry}</li>)}</ul>}
+      {['quote','offered'].includes(order.status)&&<QuoteOffer key={order.quoteUrl||order.status} order={order} save={save} busy={busy}/>}
       {order.bank&&<p className="quiet">Transfer destination on this order: {order.bank.name}{order.bank.bsb?' · BSB '+order.bank.bsb+' · Account ending '+order.bank.number.slice(-4):''}{order.bank.payid?' · PayID '+order.bank.payid:''}</p>}
       {order.upi&&<p className="quiet">UPI destination on this order: {order.upi.name} · {order.upi.id}</p>}
       {!!order.tax?.lines.length&&<p className="quiet">{order.tax.lines.map(line=>line.label+' '+money(line.amount,order.currency)).join(' · ')}</p>}
@@ -147,6 +148,22 @@ function Fulfilment({orders,save,busy}) {
       {order.status==='paid'&&<div><p className="quiet">Receipt email: {order.receipt}</p>{order.receipt==='pending'&&<button className="btn outline" disabled={busy} onClick={()=>save('/receipt',{id:order.id},'Receipt delivery checked.')}>Retry receipt</button>}</div>}
     </article>)}
   </section>;
+}
+function QuoteOffer({order,save,busy}){
+  return <form className="form" onSubmit={event=>{
+    event.preventDefault();
+    const data=Object.fromEntries(new FormData(event.currentTarget));
+    save('/quote',{id:order.id,...data,amount:minorUnits(data.amount)},'Quote link is ready to share.');
+  }}>
+    {order.quoteUrl&&<label>Private quote link<input readOnly value={order.quoteUrl} onFocus={event=>event.currentTarget.select()}/></label>}
+    <div className="two"><label>Final price including applicable GST<input name="amount" required inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" defaultValue={order.amount?String(order.amount/100):''}/></label>
+    <label>Quote currency<select name="currency" defaultValue={order.currency}>{currencies.map(currency=><option key={currency}>{currency}</option>)}</select></label></div>
+    <label>Agreed scope, one item per line<textarea name="scope" rows={3} required maxLength={880} defaultValue={(order.scope||[]).join('\n')}/></label>
+    <label>Additional receipt notes<textarea name="receiptLines" rows={2} maxLength={500} defaultValue={(order.quoteReceiptLines||[]).join('\n')}/></label>
+    <p className="quiet">Share the private link with the customer. Saving a revision replaces the previous link.</p>
+    <div className="order-actions"><button className="btn primary" disabled={busy}>{order.status==='offered'?'Save revised quote':'Create private quote'}</button>
+    {order.status==='offered'&&<button type="button" className="btn outline" disabled={busy} onClick={()=>save('/quote-withdraw',{id:order.id},'Quote withdrawn.')}>Withdraw quote</button>}</div>
+  </form>;
 }
 function ReceiptTemplate({info,save,busy}){
   return <form className="form admin-card" onSubmit={event=>{
@@ -196,7 +213,7 @@ export default function Admin(){
       {panel==='cat'&&<div className="admin-grid"><section className="admin-card stack"><h2>Service menu</h2><button className="btn primary" onClick={()=>setEditing('new')}>Add package</button>
         {data.packages.map(item=><button key={item.id} className={'package-row '+(editing===item.id?'selected':'')} onClick={()=>setEditing(item.id)}><strong>{item.name}</strong><span>{item.category}{item.subcategory?' / '+item.subcategory:''}{item.active?'':' · Hidden'}</span></button>)}
       </section><PackageForm key={editing+JSON.stringify(data.packages.find(item=>item.id===editing))} item={data.packages.find(item=>item.id===editing)||empty} categories={[...new Set(data.packages.map(item=>item.category))]} save={save} busy={busy}/></div>}
-      {panel==='pay'&&<div className="admin-grid"><div className="admin-card stack"><h2>Enabled methods</h2>{currencies.map(currency=><div key={currency} className="order"><strong>{currency}</strong><span>{data.methods[currency].map(method=>methods[method]).join(', ')||'Quote only'}</span></div>)}<p className="quiet">Configure provider credentials and the sender address on the server.</p></div><div className="stack"><BankForm key={JSON.stringify(data.bank)} info={data.bank} save={save} busy={busy}/><UpiForm key={data.upi.id+Boolean(data.upi.qr)} info={data.upi} save={save} busy={busy}/></div></div>}
+      {panel==='pay'&&<div className="admin-grid"><div className="admin-card stack"><h2>Enabled methods</h2>{currencies.map(currency=><div key={currency} className="order"><strong>{currency}</strong><span>{data.methods[currency].map(method=>methods[method]).join(', ')||'Quote only'}</span></div>)}<p className="notice">{data.demo?'Receipt email is simulated in demo mode.':data.emailReady?'Receipt email settings are present. Verify delivery with a controlled test.':'Set RESEND_API_KEY and RECEIPT_FROM to enable live payments and receipt email.'}</p><p className="quiet">Configure provider credentials and the sender address on the server.</p></div><div className="stack"><BankForm key={JSON.stringify(data.bank)} info={data.bank} save={save} busy={busy}/><UpiForm key={data.upi.id+Boolean(data.upi.qr)} info={data.upi} save={save} busy={busy}/></div></div>}
       {panel==='tax'&&<div className="admin-grid"><TaxForm key={JSON.stringify(data.tax)} info={data.tax} save={save} busy={busy}/><ReceiptTemplate key={JSON.stringify(data.receipt)} info={data.receipt} save={save} busy={busy}/></div>}
       {panel==='orders'&&<Fulfilment orders={data.orders} save={save} busy={busy}/>}
     </>}
