@@ -1,0 +1,193 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { currencies, money } from '../lib/catalog.mjs';
+import { states } from '../lib/tax.mjs';
+
+const labels={bank:'Australian bank transfer (PayID / BSB)',upi:'UPI ID or QR',stripe:'Card via Stripe',razorpay:'Razorpay India',demo:'Simulated payment',quote:'Request a quote'};
+const status={pending:'Awaiting payment verification',paid:'Payment received',quote:'Quote requested','checkout-error':'Checkout unavailable'};
+const launchSteps=[
+  ['Research','Choose what fits','We shortlist providers and explain the costs.'],
+  ['Setup','Configure the essentials','We connect your domain, hosting and tools.'],
+  ['Handover','Launch with confidence','We test the setup and show you how it works.']
+];
+async function api(path,body) {
+  const response=await fetch('/api/'+path,body===undefined?{cache:'no-store'}:{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+  });
+  const data=await response.json();
+  if(!response.ok) throw new Error(data.error||'Something went wrong. Try again.');
+  return data;
+}
+function remembered() {
+  try { return JSON.parse(localStorage.getItem('relayworks-orders')||'[]'); }
+  catch { return []; }
+}
+function remember(key) {
+  try { localStorage.setItem('relayworks-orders',JSON.stringify([...new Set([key,...remembered()])].slice(0,50))); }
+  catch { /* The current order remains open. */ }
+}
+function Brand(){return <a className="brand" href="/"><span className="mark" aria-hidden="true"/>RelayWorks</a>;}
+function Currency({value,change}) {
+  return <select aria-label="Store currency" className="currency" value={value} onChange={event=>change(event.target.value)}>{currencies.map(code=><option key={code}>{code}</option>)}</select>;
+}
+function Modal({title,close,children}){
+  const modal=useRef(null);
+  useEffect(()=>{modal.current.showModal();},[]);
+  return <dialog ref={modal} aria-label={title} onCancel={event=>{event.preventDefault();close();}} onClick={event=>{if(event.target===event.currentTarget)close();}}>
+    <div className="dialog-head"><h2>{title}</h2><button className="close" type="button" onClick={close} aria-label="Close">×</button></div>
+    <div className="dialog-body">{children}</div>
+  </dialog>;
+}
+function Cart({item,currency,options,quoteOnly,initialNote,done}) {
+  const quote=item.term==='quote'||quoteOnly;
+  const [method,setMethod]=useState(quote?'quote':options[0]||'quote');
+  const [feedback,setFeedback]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [market,setMarket]=useState(currency==='INR'?'IN':currency==='AUD'?'AU':'OTHER');
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);setFeedback('');
+    try {
+      const form=Object.fromEntries(new FormData(event.currentTarget));
+      const result=await api('order',{...form,packageId:item.id,currency,method});
+      remember(result.token);
+      if(result.url) window.location.assign(result.url);
+      else done(result.token,result.order);
+    } catch(error) {setFeedback(error.message);}
+    finally {setBusy(false);}
+  }
+  return <form className="form" onSubmit={submit}>
+    <div className="summary"><strong>{item.name}{item.tier?' · '+item.tier:''}</strong><strong>{method==='quote'?'Custom quote':money(item.prices[currency],currency)}</strong></div>
+    <p className="quiet">Guest checkout. The price covers the RelayWorks service and includes GST where applicable. We quote any provider charges for approval.</p>
+    <div className="two"><label>Your name<input name="name" required autoComplete="name" maxLength={100}/></label><label>Receipt email<input name="email" type="email" required autoComplete="email" maxLength={254}/></label></div>
+    {quote||!options.length?null:<label>Payment method<select value={method} onChange={event=>setMethod(event.target.value)}>{[...options,'quote'].map(option=><option key={option} value={option}>{labels[option]}</option>)}</select></label>}
+    {method!=='quote'&&<>
+      <label>Billing country<select name="market" value={market} onChange={event=>setMarket(event.target.value)}><option value="AU">Australia</option><option value="IN">India</option><option value="OTHER">Other</option></select></label>
+      {market==='IN'&&<><label>Billing state or union territory<select name="state" required defaultValue=""><option value="" disabled>Select state or territory</option>{states.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label>
+      <label>Billing address<input name="address" required maxLength={200}/></label><label>Customer GSTIN (optional)<input name="taxId" maxLength={15}/></label></>}
+      {market==='AU'&&<label>Customer ABN (optional)<input name="taxId" inputMode="numeric" pattern="[0-9 ]{11,14}" maxLength={14}/></label>}
+    </>}
+    {method==='quote'?<label>Tell us what you need<textarea name="note" required rows={4} maxLength={1000} defaultValue={initialNote}/></label>:<label>Project details (optional)<textarea name="note" rows={2} maxLength={1000} defaultValue={initialNote}/></label>}
+    {!quote&&!options.length&&<p className="notice">Online checkout is unavailable in {currency}. You can still send a quote request.</p>}
+    {method==='bank'&&<p className="quiet">You’ll receive transfer instructions and an order reference. We email the receipt after matching your payment to the order.</p>}
+    {method==='upi'&&<p className="quiet">Scan the order's QR code or enter the merchant UPI ID. Your receipt will be available after we confirm the credit.</p>}
+    {method!=='quote'&&item.term!=='one-time'&&<p className="quiet">Covers one {item.term}. Renewals are billed separately.</p>}
+    {feedback&&<p className="error" role="alert">{feedback}</p>}
+    <button className="btn primary" disabled={busy}>{busy?'Working…':method==='quote'?'Send quote request':method==='bank'?'Get transfer instructions':method==='upi'?'Show UPI details':'Continue to payment'}</button>
+  </form>;
+}
+function Order({order,accessKey,refresh,error}){
+  if(!order)return <p className={error?'error':'quiet'}>{error||'Loading order…'}</p>;
+  const paid=order.status==='paid';
+  return <div className="stack">
+    <p className="notice"><strong>{status[order.status]}</strong>{paid&&<><br/>RelayWorks has received your payment. We’ll email your product access or next steps to the address you provided as soon as it’s ready.</>}</p>
+    <div className="receipt"><dl><dt>Order</dt><dd>{order.id}</dd><dt>Service</dt><dd>{order.name}</dd>
+      {!!order.tax?.lines.length&&<><dt>Service fee before GST</dt><dd>{money(order.tax.subtotal,order.currency)}</dd>{order.tax.lines.map(line=><ReceiptLine key={line.label} label={line.label} value={money(line.amount,order.currency)}/>)}</>}
+      {order.amount!==null&&<><dt>{paid?'Amount received':'Total'}</dt><dd>{money(order.amount,order.currency)}</dd></>}
+      {paid&&<><dt>Receipt email</dt><dd>{order.receipt==='preview'?'Simulated in demo mode':order.receipt==='sent'?'Accepted by email provider':'Pending delivery'}</dd></>}
+    </dl></div>
+    {order.bank&&<div className="receipt">
+      <h3>Australian bank transfer</h3><p>Check the payee name in your banking app and use the order ID as your reference.</p>
+      <dl><dt>Payee</dt><dd>{order.bank.name}</dd>{order.bank.payid&&<><dt>PayID</dt><dd>{order.bank.payid}</dd></>}
+      {order.bank.bsb&&<><dt>BSB</dt><dd>{order.bank.bsb}</dd><dt>Account</dt><dd>{order.bank.number}</dd></>}</dl>
+    </div>}
+    {order.upi&&<div className="receipt"><h3>Pay with UPI</h3><p>Check the payee and amount in your UPI app before paying. Use the order ID as your reference.</p>
+      <div className="upi-preview"><img src={'/api/upi-qr?token='+encodeURIComponent(accessKey)} alt="UPI QR for this order" width="164" height="164"/><dl><dt>Payee</dt><dd>{order.upi.name}</dd><dt>UPI ID</dt><dd>{order.upi.id}</dd></dl></div>
+    </div>}
+    <div className="order-actions no-print">{paid&&<a className="btn primary" href={'/api/receipt?token='+encodeURIComponent(accessKey)} download>Download receipt PDF</a>}
+      {!paid&&order.status==='pending'&&<button className="btn outline" onClick={refresh}>Check payment status</button>}</div>
+    {error&&<p className="error" role="alert">{error}</p>}
+  </div>;
+}
+function ReceiptLine({label,value}){return <><dt>{label}</dt><dd>{value}</dd></>;}
+export default function Store() {
+  const [catalog,setCatalog]=useState({packages:[],methods:{},demo:false});
+  const [currency,setCurrency]=useState('AUD');
+  const [category,setCategory]=useState('');
+  const [subcategory,setSubcategory]=useState('');
+  const [panel,setPanel]=useState(null);
+  const [domain,setDomain]=useState('');
+  const [problem,setProblem]=useState('');
+  const [loadMessage,setLoadMessage]=useState('Loading services…');
+  useEffect(()=>{
+    api('catalog').then(result=>{setCatalog(result);setLoadMessage('No services in this category.');}).catch(e=>setLoadMessage(e.message));
+    const key=new URL(window.location.href).searchParams.get('order');
+    if(key){
+      remember(key);openOrder(key);
+      window.history.replaceState({},'',window.location.pathname);
+    }
+  },[]);
+  const pendingKey=panel?.type==='order'&&panel.order?.status==='pending'?panel.key:null;
+  useEffect(()=>{
+    if(!pendingKey)return;
+    const timer=setInterval(async ()=>{
+      try {
+        const order=await api('order?token='+encodeURIComponent(pendingKey));
+        setPanel(current=>current?.key===pendingKey?{...current,order,error:''}:current);
+      } catch { /* The explicit status button can retry. */ }
+    },6000);
+    return ()=>clearInterval(timer);
+  },[pendingKey]);
+  const categories=[...new Set(catalog.packages.map(item=>item.category))];
+  const subcategories=[...new Set(catalog.packages.filter(item=>item.category===category).map(item=>item.subcategory).filter(Boolean))];
+  const shown=catalog.packages.filter(item=>(!category||item.category===category)&&(!subcategory||item.subcategory===subcategory));
+  function choose(item,note=''){
+    if(item&&!catalog.preview)setPanel({type:'cart',item,note});
+  }
+  async function openOrder(key){
+    setPanel(current=>current?.key===key?current:{type:'order',key});
+    try {
+      const order=await api('order?token='+encodeURIComponent(key));
+      setPanel(current=>current?.key===key?{...current,order,error:''}:current);
+    } catch(e){setPanel(current=>current?.key===key?{...current,error:e.message}:current);}
+  }
+  async function dashboard(){
+    setPanel({type:'dashboard',orders:[]});
+    const orders=await Promise.all(remembered().map(async key=>{
+      try{return {key,...await api('order?token='+encodeURIComponent(key))};}catch{return null;}
+    }));
+    setPanel(current=>current?.type==='dashboard'?{...current,orders:orders.filter(Boolean)}:current);
+  }
+  const cart=panel?.type==='cart'?panel.item:null;
+  return <>
+   <header><div className="wrap nav"><Brand/><nav className="navlinks" aria-label="Main navigation"><a href="#services" onClick={()=>{setCategory('');setSubcategory('');}}>Services</a><a href="#domains">Domains</a><a href="#services" onClick={()=>{setCategory(catalog.packages.find(item=>item.id==='frontend')?.category||'');setSubcategory('');}}>Website development</a></nav>
+   <div className="actions"><Currency value={currency} change={setCurrency}/><button className="btn outline" onClick={dashboard}>Orders</button></div></div></header>
+   <main>
+    {catalog.demo&&<div className="demo-band">Demo mode · Payments and receipt emails are simulated.</div>}
+    {catalog.preview&&<div className="demo-band">Storefront preview · Online ordering is currently unavailable.</div>}
+    <section className="hero"><div className="wrap hero-grid"><div><div className="eyebrow">IT consulting, setup &amp; support</div>
+    <h1>Get the right setup.<br/><span>We’ll get it running.</span></h1><p>Tell us what you need. We’ll recommend the right hosting, domain, software or AV equipment, help you source it, and handle the configuration. You approve the costs before we start.</p>
+    <div className="actions"><a className="btn primary" href="#services">Explore service packages</a>{!catalog.preview&&<button className="btn outline" onClick={()=>choose(catalog.packages.find(item=>item.id==='av-consult')||catalog.packages.find(item=>item.term==='quote'))}>Discuss your project</button>}</div></div>
+    <div className="hero-visual"><div className="launch-card" aria-label="How a RelayWorks project runs">
+      <div className="launch-head"><div><span>How we work</span><h2>Your launch plan</h2></div><span className="launch-flow" aria-hidden="true"><i/><i/><i/></span></div>
+      {launchSteps.map(([stage,title,description])=><div className="launch-row" key={stage}><span className={'stage-dot '+stage.toLowerCase()} aria-hidden="true"/><div><strong>{title}</strong><p>{description}</p></div><span className="stage-name">{stage}</span></div>)}
+      <div className="launch-foot"><span>Hosting &amp; domains</span><span>Websites &amp; apps</span><span>IT &amp; AV</span></div>
+    </div></div></div></section>
+    <section className="wrap catalog" id="services"><div className="section-head"><div><h2>Service packages</h2><p>Clear fees for our work, from a single configuration to a full launch. We quote any provider charges separately for approval.</p></div><span className="preview">Prices in {currency}</span></div>
+    <div className="filters" aria-label="Service categories">{['',...categories].map(name=><button className="filter" key={name} aria-pressed={name===category} onClick={()=>{setCategory(name);setSubcategory('');}}>{name||'All services'}</button>)}</div>
+    {subcategories.length>0&&<div className="filters" aria-label="Subcategories">{['',...subcategories].map(name=><button className="filter" key={name} aria-pressed={name===subcategory} onClick={()=>setSubcategory(name)}>{name||'All subcategories'}</button>)}</div>}
+    {!shown.length&&<p className="empty">{loadMessage}</p>}
+    <div className="cards">{shown.map(item=>{
+      const price=item.prices[currency];
+      return <article key={item.id} className="card"><div className="category-label"><span>{item.subcategory||item.category}</span>{item.tier&&<span className={'tier '+item.tier.toLowerCase()}>{item.tier}</span>}</div><h3>{item.name}</h3><p>{item.description}</p>
+        <div className="price">{price?money(price,currency):'Custom quote'} {price&&<small>{item.term==='one-time'?'one-time':'/ '+item.term}</small>}</div>
+        {!catalog.preview&&<button className={'btn '+(item.id==='hosting'?'primary':'outline')} onClick={()=>choose(item)} aria-label={(price?'Select package for ':'Request a quote for ')+item.name}>{price?'Select package':'Request a quote'}<span aria-hidden="true">+</span></button>}
+      </article>;
+    })}</div></section>
+    <section className="wrap domain" id="domains"><div><h2>Find your domain</h2><p>Share a name. We’ll check availability, recommend a registrar, and help you register, transfer, or connect it.</p></div>
+    {!catalog.preview&&<div className="form-side"><form onSubmit={event=>{
+      event.preventDefault();
+      const host=domain.trim().toLowerCase();
+      if(!/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)){setProblem('Enter a domain such as yourbusiness.com.');return;}
+      const item=catalog.packages.find(entry=>entry.id==='domain');
+      if(!item){setProblem('Domain registration is currently unavailable.');return;}
+      setProblem('');choose(item,'Please check registration or transfer for '+host+'.');
+    }}><input aria-label="Domain name" placeholder="yourbusiness.com" value={domain} onChange={event=>setDomain(event.target.value)} required/><button className="btn primary">Request a check</button></form>
+    {problem&&<p className="error" role="alert">{problem}</p>}</div>}</section>
+   </main>
+   <footer className="footer"><div className="wrap foot"><Brand/><a className="link" href="/admin">Admin</a></div></footer>
+   {cart&&<Modal close={()=>setPanel(null)} title={cart.prices[currency]?'Checkout':'Request a quote'}><Cart key={cart.id} item={cart} currency={currency} options={catalog.methods[currency]||[]} quoteOnly={!cart.prices[currency]} initialNote={panel.note} done={(key,order)=>setPanel({type:'order',key,order})}/></Modal>}
+   {panel?.type==='order'&&<Modal close={()=>setPanel(null)} title={panel.order?.status==='paid'?'Payment receipt':'Order details'}><Order order={panel.order} accessKey={panel.key} error={panel.error} refresh={()=>openOrder(panel.key)}/></Modal>}
+   {panel?.type==='dashboard'&&<Modal close={()=>setPanel(null)} title="Your orders"><div className="stack">{panel.orders.length?panel.orders.map(order=><div className="order" key={order.key}><div><strong>{order.name}</strong><div className="quiet">{status[order.status]} · {order.id}</div></div><button className="btn outline" onClick={()=>openOrder(order.key)}>View</button></div>):<p className="empty">Orders placed in this browser appear here.</p>}</div></Modal>}
+  </>;
+}
