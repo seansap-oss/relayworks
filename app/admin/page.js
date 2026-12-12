@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { currencies, money } from '../../lib/catalog.mjs';
-import { states } from '../../lib/tax.mjs';
 
 const status={pending:'Awaiting payment',paid:'Payment received',quote:'Quote requested',offered:'Ready to share',withdrawn:'Withdrawn','checkout-error':'Checkout error'};
 const methods={bank:'Bank transfer',upi:'UPI direct transfer',demo:'Demo payment',razorpay:'Razorpay',stripe:'Stripe',quote:'Quote'};
@@ -123,20 +122,22 @@ function TaxForm({info,save,busy}){
     <button className="btn primary" disabled={busy}>Save GST profiles</button>
   </form>;
 }
-function Fulfilment({orders,save,busy}) {
+function Fulfilment({orders,save,busy,editInvoice}) {
   return <section className="form" aria-label="Recent orders">
     {orders.length===0&&<p className="empty">New orders and quote requests will appear here.</p>}
     {orders.map(order=><article className="admin-card stack" key={order.id}>
       <div className="summary"><strong>{order.name}</strong><strong>{status[order.status]}</strong></div>
-      <p>{order.customer} · {order.email}</p>
+      <p>{order.customer}{order.email?' · '+order.email:' · Email collected at checkout'}</p>
       <p className="quiet">{order.id} · {methods[order.method]}{order.amount&&' · '+money(order.amount,order.currency)}</p>
       {order.note&&<p className="order-note">{order.note}</p>}
       {order.domain&&<p className="quiet">Domain: {order.domain}{order.years?' · '+order.years+' year(s) requested':''}</p>}
       {order.configuration&&<p className="order-note">Configuration: {order.configuration}</p>}
       {!!order.scope?.length&&<ul className="package-scope">{order.scope.map((entry,index)=><li key={index}>{entry}</li>)}</ul>}
       {order.invoiceItems?<div className="stack">
-        <ul className="package-scope">{order.invoiceItems.map((item,index)=><li key={index}>{item.name} · {money(item.amount,'INR')}</li>)}</ul>
-        {order.quoteUrl&&<PaymentRequestLinks url={order.quoteUrl} paid={order.status==='paid'}/>}
+        <ul className="package-scope">{order.invoiceItems.map((item,index)=><li key={index}>{item.name} · {money(item.amount,order.currency)}</li>)}</ul>
+        {order.status==='offered'&&order.invoicePrices&&<p className="quiet">{Object.entries(order.invoicePrices).map(([code,price])=>money(price.amount,code)).join(' / ')}</p>}
+        {order.quoteUrl&&<PaymentRequestLinks url={order.quoteUrl} paid={order.status==='paid'} currencyOptions={order.status==='offered'?Object.keys(order.invoicePrices||{}):[]}/>}
+        {order.status==='offered'&&order.invoicePrices&&<button type="button" className="btn outline" onClick={()=>editInvoice(order)}>Edit payment request</button>}
         {order.status==='offered'&&<button type="button" className="btn outline" disabled={busy} onClick={()=>save('/quote-withdraw',{id:order.id},'Payment request withdrawn.')}>Withdraw payment request</button>}
       </div>:['quote','offered'].includes(order.status)&&<QuoteOffer key={order.quoteUrl||order.status} order={order} save={save} busy={busy}/>}
       {order.bank&&<p className="quiet">Transfer destination on this order: {order.bank.name}{order.bank.bsb?' · BSB '+order.bank.bsb+' · Account ending '+order.bank.number.slice(-4):''}{order.bank.payid?' · PayID '+order.bank.payid:''}</p>}
@@ -154,49 +155,62 @@ function Fulfilment({orders,save,busy}) {
     </article>)}
   </section>;
 }
-function PaymentRequestLinks({url,paid=false}){
+function PaymentRequestLinks({url,paid=false,currencyOptions=[]}){
   const key=new URL(url).searchParams.get('order');
+  const pdf='/api/'+(paid?'receipt':'payment-request')+'?token='+encodeURIComponent(key);
   return <div className="stack">
     <label>Private client link<input readOnly value={url} onFocus={event=>event.currentTarget.select()}/></label>
-    <div className="order-actions"><a className="btn outline" href={'/api/'+(paid?'receipt':'payment-request')+'?token='+encodeURIComponent(key)} download>{paid?'Download paid receipt':'Download payment request'}</a></div>
+    <div className="order-actions">{!paid&&currencyOptions.length>1?currencyOptions.map(code=><a key={code} className="btn outline" href={pdf+'&currency='+code} download>{code} payment request PDF</a>):<a className="btn outline" href={pdf} download>{paid?'Download paid receipt':'Download payment request'}</a>}</div>
   </div>;
 }
-function InvoiceForm({packages,save,busy,result,ready}){
-  const [rows,setRows]=useState([{key:0,packageId:'',amount:''}]);
+function InvoiceForm({packages,save,busy,result,methods,initial}){
+  const [selected,setSelected]=useState(()=>Object.keys(initial?.invoicePrices||{INR:true}));
+  const [rows,setRows]=useState(()=>initial?.invoicePrices
+    ?Object.values(initial.invoicePrices)[0].items.map((item,index)=>({key:index,packageId:item.packageId,description:item.name,prices:
+      Object.fromEntries(Object.entries(initial.invoicePrices).map(([code,price])=>[code,String(price.items[index].amount/100)]))}))
+    :[{key:0,packageId:'',prices:{}}]);
   const nextKey=Math.max(...rows.map(row=>row.key))+1;
-  const total=rows.reduce((sum,row)=>sum+(minorUnits(row.amount)||0),0);
+  const total=code=>rows.reduce((sum,row)=>sum+(minorUnits(row.prices[code]||'')||0),0);
   function edit(key,fields){setRows(current=>current.map(row=>row.key===key?{...row,...fields}:row));}
   return <section className="stack">
-    {result&&<div className="admin-card stack"><h2>Ready to share</h2><PaymentRequestLinks url={result.url}/></div>}
+    {result&&<div className="admin-card stack"><h2>Ready to share</h2><PaymentRequestLinks url={result.url} currencyOptions={result.currencies}/></div>}
     <form className="form admin-card" onSubmit={event=>{
       event.preventDefault();
       const values=Object.fromEntries(new FormData(event.currentTarget));
-      const {customer,email,address,state,taxId,title,domain,years,scope}=values;
-      save('/payment-request',{customer,email,address,state,taxId,title,domain,years,scope,
-        items:rows.map(row=>({packageId:row.packageId,amount:minorUnits(row.amount),description:values['description-'+row.key]}))},'Payment request created.');
+      const {customer,email,title,domain,years,scope}=values;
+      save('/payment-request',{id:initial?.id,customer,email,title,domain,years,scope,currencies:selected,
+        items:rows.map(row=>({packageId:row.packageId,prices:Object.fromEntries(selected.map(code=>[code,minorUnits(row.prices[code]||'')])),description:values['description-'+row.key]}))},initial?'Updated payment link is ready to share.':'Payment request created.');
     }}>
-      <h2>Create an INR payment request</h2>
-      {!ready&&<p className="notice">The link can be prepared now. Enable a UPI payment method in Payment settings before sending it.</p>}
-      <div className="two"><label>Client name<input name="customer" maxLength={100} required/></label><label>Client email<input name="email" type="email" maxLength={254} required/></label></div>
-      <label>Project title<input name="title" maxLength={90} placeholder="Domain, hosting and backend services"/></label>
-      <label>Indian billing address<input name="address" maxLength={200} required/></label>
-      <div className="two"><label>Billing state or union territory<select name="state" defaultValue="" required><option value="" disabled>Choose the state or territory</option>{states.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label>
-      <label>Client GSTIN (optional)<input name="taxId" maxLength={15}/></label></div>
-      <div className="two"><label>Domain (optional)<input name="domain" maxLength={253} placeholder="example.com"/></label><label>Registration term in years<input name="years" type="number" min="1" max="10" step="1"/></label></div>
+      <h2>{initial?'Edit payment request':'Create a payment request'}</h2>
+      {initial&&<p className="quiet">Saving creates a new private link and invalidates the previous one.</p>}
+      <label>Currencies offered<select value={selected.join(',')} onChange={event=>{
+        const codes=event.target.value.split(',');
+        setSelected(codes);
+        setRows(current=>current.map(row=>{
+          const pack=packages.find(item=>item.id===row.packageId);
+          const defaults=Object.fromEntries(codes.map(code=>[code,pack?.prices?.[code]?String(pack.prices[code]/100):'']));
+          return {...row,prices:{...defaults,...row.prices}};
+        }));
+      }}><option value="INR">INR only</option><option value="AUD">AUD only</option><option value="INR,AUD">INR and AUD</option><option value="AUD,INR">AUD and INR</option></select></label>
+      <p className="quiet">The first currency is shown by default. Prices are the exact totals including any applicable GST.</p>
+      {selected.some(code=>!methods[code]?.some(method=>code==='INR'?['upi','razorpay'].includes(method):['bank','stripe'].includes(method)))&&<p className="notice">One or more selected currencies still need a live payment method in Payment settings.</p>}
+      <div className="two"><label>Client name<input name="customer" defaultValue={initial?.customer} maxLength={100} required/></label><label>Client email (optional)<input name="email" defaultValue={initial?.email} type="email" maxLength={254} placeholder="Leave blank to collect at checkout"/></label></div>
+      <label>Project title<input name="title" defaultValue={initial?.name} maxLength={90} placeholder="Domain, hosting and backend services"/></label>
+      <div className="two"><label>Domain (optional)<input name="domain" defaultValue={initial?.domain} maxLength={253} placeholder="example.com"/></label><label>Registration term in years<input name="years" defaultValue={initial?.years||''} type="number" min="1" max="10" step="1"/></label></div>
       {rows.map((row,index)=><fieldset className="form invoice-item" key={row.key}><legend>Service {index+1}</legend>
         <div className="two"><label>Package<select value={row.packageId} required onChange={event=>{
           const packageId=event.target.value;
-          const price=packages.find(pack=>pack.id===packageId)?.prices?.INR;
-          edit(row.key,{packageId,amount:price?String(price/100):''});
+          const prices=packages.find(pack=>pack.id===packageId)?.prices||{};
+          edit(row.key,{packageId,prices:Object.fromEntries(Object.entries(prices).map(([code,price])=>[code,price?String(price/100):'']))});
         }}><option value="" disabled>Choose a package</option>{packages.map(pack=><option key={pack.id} value={pack.id}>{pack.name}</option>)}</select></label>
-        <label>Fee in INR, including applicable GST<input value={row.amount} onChange={event=>edit(row.key,{amount:event.target.value})} required inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?"/></label></div>
-        <label>Line description (optional)<input name={'description-'+row.key} maxLength={100}/></label>
+        {selected.map(code=><label key={code}>Final fee in {code}<input value={row.prices[code]||''} onChange={event=>edit(row.key,{prices:{...row.prices,[code]:event.target.value}})} required inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?"/></label>)}</div>
+        <label>Line description (optional)<input name={'description-'+row.key} defaultValue={row.description} maxLength={100}/></label>
         {rows.length>1&&<button type="button" className="link" onClick={()=>setRows(current=>current.filter(item=>item.key!==row.key))}>Remove service</button>}
       </fieldset>)}
-      {rows.length<8&&<button type="button" className="btn outline" onClick={()=>setRows(current=>[...current,{key:nextKey,packageId:'',amount:''}])}>Add service</button>}
-      <label>Scope or client notes<textarea name="scope" maxLength={880} rows={3}/></label>
-      <div className="summary"><strong>Total due</strong><strong>{money(total,'INR')}</strong></div>
-      <button className="btn primary" disabled={busy}>Create payment link and PDF</button>
+      {rows.length<8&&<button type="button" className="btn outline" onClick={()=>setRows(current=>[...current,{key:nextKey,packageId:'',prices:{}}])}>Add service</button>}
+      <label>Scope or client notes<textarea name="scope" defaultValue={initial?.scope?.join('\n')} maxLength={880} rows={3}/></label>
+      <div className="summary"><strong>Total due</strong><strong>{selected.map(code=>money(total(code),code)).join(' / ')}</strong></div>
+      <button className="btn primary" disabled={busy}>{initial?'Save and replace payment link':'Create payment link and PDF'}</button>
     </form>
   </section>;
 }
@@ -234,6 +248,7 @@ export default function Admin(){
   const [editing,setEditing]=useState('');
   const [feedback,setFeedback]=useState(null);
   const [invoice,setInvoice]=useState(null);
+  const [invoiceDraft,setInvoiceDraft]=useState(null);
   const [busy,setBusy]=useState(false);
   async function refresh(){
     try{setData(await api(''));}
@@ -245,7 +260,7 @@ export default function Admin(){
     try {
       const result=await api(path,fields);
       if(path==='/package')setEditing(result.id);
-      if(path==='/payment-request')setInvoice(result);
+      if(path==='/payment-request'){setInvoice(result);setInvoiceDraft(null);}
       const receipt=result.receipt;
       const extra=receipt==='sent'?' Receipt accepted by the email provider.':receipt==='preview'?' Demo receipt recorded.':receipt?' Receipt status: '+receipt+'.':'';
       setFeedback({text:message+extra});
@@ -262,14 +277,18 @@ export default function Admin(){
       <label>Admin password<input name="password" type="password" autoComplete="current-password" required/></label><button className="btn primary" disabled={busy}>Sign in</button>
     </form>}
     {data&&<>
-      <div className="filters">{[['cat','Packages'],['invoice','Payment requests'],['pay','Payment settings'],['tax','GST & receipts'],['orders','Orders & quotes']].map(([value,title])=><button className="filter" aria-pressed={panel===value} key={value} onClick={()=>{setPanel(value);setFeedback(null);}}>{title}</button>)}</div>
-      {panel==='invoice'&&<InvoiceForm packages={data.packages.filter(pack=>pack.active)} save={save} busy={busy} result={invoice} ready={data.methods.INR.some(method=>['upi','razorpay'].includes(method))}/>}
+      <div className="filters">{[['cat','Packages'],['invoice','Payment requests'],['pay','Payment settings'],['tax','GST & receipts'],['orders','Orders & quotes']].map(([value,title])=><button className="filter" aria-pressed={panel===value} key={value} onClick={()=>{setPanel(value);setFeedback(null);if(value==='invoice'&&panel!==value)setInvoiceDraft(null);}}>{title}</button>)}</div>
+      {panel==='invoice'&&<InvoiceForm key={invoiceDraft?.id||invoice?.id||'new'} packages={data.packages.filter(pack=>pack.active)} save={save} busy={busy} result={invoiceDraft?null:invoice} methods={data.methods} initial={invoiceDraft}/>}
+      {panel==='cat'&&<form className="form admin-card" onSubmit={event=>{
+        event.preventDefault();
+        save('/storefront',{currency:new FormData(event.currentTarget).get('currency')},'Storefront currency saved.');
+      }}><div className="two"><label>Default currency customers see<select key={data.storefront.currency} name="currency" defaultValue={data.storefront.currency||'INR'}>{currencies.map(code=><option key={code}>{code}</option>)}</select></label><button className="btn outline" disabled={busy}>Save storefront currency</button></div></form>}
       {panel==='cat'&&<div className="admin-grid"><section className="admin-card stack"><h2>Service menu</h2><button className="btn primary" onClick={()=>setEditing('new')}>Add package</button>
         {data.packages.map(item=><button key={item.id} className={'package-row '+(editing===item.id?'selected':'')} onClick={()=>setEditing(item.id)}><strong>{item.name}</strong><span>{item.category}{item.subcategory?' / '+item.subcategory:''}{item.active?'':' · Hidden'}</span></button>)}
       </section><PackageForm key={editing+JSON.stringify(data.packages.find(item=>item.id===editing))} item={data.packages.find(item=>item.id===editing)||empty} categories={[...new Set(data.packages.map(item=>item.category))]} save={save} busy={busy}/></div>}
       {panel==='pay'&&<div className="admin-grid"><div className="admin-card stack"><h2>Enabled methods</h2>{currencies.map(currency=><div key={currency} className="order"><strong>{currency}</strong><span>{data.methods[currency].map(method=>methods[method]).join(', ')||'Quote only'}</span></div>)}<p className="notice">{data.demo?'Receipt email is simulated in demo mode.':data.emailReady?'Receipt email settings are present. Verify delivery with a controlled test.':'Set RESEND_API_KEY and RECEIPT_FROM to enable live payments and receipt email.'}</p><p className="quiet">Configure provider credentials and the sender address on the server.</p></div><div className="stack"><BankForm key={JSON.stringify(data.bank)} info={data.bank} save={save} busy={busy}/><UpiForm key={data.upi.id+Boolean(data.upi.qr)} info={data.upi} save={save} busy={busy}/></div></div>}
       {panel==='tax'&&<div className="admin-grid"><TaxForm key={JSON.stringify(data.tax)} info={data.tax} save={save} busy={busy}/><ReceiptTemplate key={JSON.stringify(data.receipt)} info={data.receipt} save={save} busy={busy}/></div>}
-      {panel==='orders'&&<Fulfilment orders={data.orders} save={save} busy={busy}/>}
+      {panel==='orders'&&<Fulfilment orders={data.orders} save={save} busy={busy} editInvoice={order=>{setInvoiceDraft(order);setInvoice(null);setFeedback(null);setPanel('invoice');}}/>}
     </>}
   </main></>;
 }
