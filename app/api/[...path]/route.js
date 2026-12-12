@@ -4,9 +4,9 @@ import { currencies, starter } from '../../../lib/catalog.mjs';
 import { all, audit, bank, details, get, limited, orderById, packages, run, saveSetting, setting, storageAvailable } from '../../../lib/db.mjs';
 import { confirmedEvent, emailReady, hostedCheckout, markPaid, methods, sendReceipt, verifyEvent } from '../../../lib/payments.mjs';
 import { admin, demo, hasAdmin, hash, origin, quoteToken, session, token, validPassword } from '../../../lib/security.mjs';
-import { stateName, taxSettings, taxSnapshot } from '../../../lib/tax.mjs';
-import { orderQr, validUpiId, verifyUploadedQr } from '../../../lib/upi.mjs';
-import { receiptPdf } from '../../../lib/receipt.mjs';
+import { isGstin, stateName, taxSettings, taxSnapshot } from '../../../lib/tax.mjs';
+import { orderQr, upiIntent, validUpiId, verifyUploadedQr } from '../../../lib/upi.mjs';
+import { paymentRequestPdf, receiptPdf } from '../../../lib/receipt.mjs';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -19,11 +19,14 @@ const publicOrder=row=>{
   const data=details(row);
   return {id:row.id,name:data.name,status:row.status,amount:data.amount,currency:data.currency,term:data.term,domain:data.domain,years:data.years,
     method:data.method,bank:row.status==='pending'?data.bank:undefined,upi:row.status==='pending'?data.upi:undefined,
+    upiUrl:row.status==='pending'&&data.upi?upiIntent(row,data):undefined,
+    items:data.invoiceItems,
+    paymentRequest:!!data.invoiceItems&&['offered','pending'].includes(row.status),
     checkoutUrl:row.status==='pending'?data.checkoutUrl:undefined,
     tax:data.tax?{subtotal:data.tax.subtotal,lines:data.tax.lines}:undefined,paidAt:row.paid_at,
     scope:row.status==='offered'?data.scope:undefined,receipt:row.receipt_id?(row.receipt_id==='preview'?'preview':'sent'):'pending'};
 };
-const validToken=value=>/^[\w-]{43}$/.test(value||'');
+const validToken=value=>typeof value==='string'&&/^[\w-]{43}$/.test(value);
 const lookupOrder=key=>get("SELECT * FROM orders WHERE token=? OR json_extract(data,'$.offerHash')=?",hash(key),hash(key));
 const validAmount=amount=>Number.isSafeInteger(amount)&&amount>=1&&amount<=100000000;
 function client(req) {
@@ -39,17 +42,19 @@ export async function GET(req,{params}) {
     return error('Connect a persistent database to enable checkout and admin.',503);
   }
   if(path==='catalog') return json({packages:(await packages()).filter(item=>item.active),methods:await enabled(),demo:demo()});
-  if(['order','receipt','upi-qr'].includes(path)) {
+  if(['order','receipt','payment-request','upi-qr'].includes(path)) {
     const key=req.nextUrl.searchParams.get('token');
     if(!validToken(key)) return error('Order not found.',404);
     const row=await lookupOrder(key);
     if(!row) return error('Order not found.',404);
     if(path==='order') return json({...publicOrder(row),...(row.status==='offered'?{methods:await methods(details(row).currency)}:{})});
-    if(path==='receipt'&&row.status==='paid') {
-      const pdf=await receiptPdf(row);
+    const isReceipt=path==='receipt'&&row.status==='paid';
+    const isRequest=path==='payment-request'&&publicOrder(row).paymentRequest;
+    if(isReceipt||isRequest) {
+      const pdf=await (isReceipt?receiptPdf(row):paymentRequestPdf(row,quoteUrl(key)));
       return new Response(new Uint8Array(pdf),{headers:{
         'Content-Type':'application/pdf','Cache-Control':'private, no-store',
-        'Content-Disposition':'attachment; filename="RelayWorks-'+row.id+'.pdf"'
+        'Content-Disposition':'attachment; filename="RelayWorks-'+(isReceipt?'Receipt-':'Payment-Request-')+row.id+'.pdf"'
       }});
     }
     const data=details(row);
@@ -65,7 +70,8 @@ export async function GET(req,{params}) {
     const orders=(await all('SELECT * FROM orders ORDER BY created_at DESC LIMIT 100')).map(row=>{
       const {offerHash,offerVersion,quoteTax, ...order}=details(row);
       const key=offerVersion?quoteToken(row.id,offerVersion):'';
-      return {...publicOrder(row),...order,quoteUrl:row.status==='offered'&&key&&hash(key)===offerHash?quoteUrl(key):undefined};
+      const shareable=row.status==='offered'||order.invoiceItems&&['pending','paid'].includes(row.status);
+      return {...publicOrder(row),...order,quoteUrl:shareable&&key&&hash(key)===offerHash?quoteUrl(key):undefined};
     });
     return json({packages:await packages(),bank:await bank(),upi:await setting('upi'),tax:await setting('tax'),receipt:await setting('receipt'),orders,methods:await enabled(),demo:demo(),emailReady:emailReady()});
   }
@@ -166,6 +172,7 @@ async function issueQuote(body) {
   const scope=lines(body.scope,8,110);
   if(!validAmount(amount)||!currencies.includes(currency)||!scope.length)return error('Enter a price, currency and scope for the quote.');
   const data=details(row);
+  if(data.invoiceItems)return error('Withdraw this payment request and issue a new one to change the amount or scope.',409);
   const pack=(await packages()).find(item=>item.id===data.product);
   const offerVersion=randomUUID();
   const key=quoteToken(row.id,offerVersion);
@@ -179,6 +186,48 @@ async function issueQuote(body) {
   await audit('quote issued',row.id);
   return json({url:quoteUrl(key)});
 }
+async function createInvoice(body){
+  const customer=str(body.customer,100),email=str(body.email,254);
+  const billing=billingDetails({...body,market:'IN'});
+  const domain=str(body.domain,253).toLowerCase();
+  const years=body.years?Number(body.years):null;
+  if(!customer||!emailOk(email)||!billing?.address||!stateName(billing.state))return error('Enter the customer name, email, Indian billing address and state.');
+  if(billing.taxId&&(!isGstin(billing.taxId)||billing.taxId.slice(0,2)!==billing.state))return error('Use a GSTIN matching the selected billing state or territory.');
+  if(domain&&!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain))return error('Enter a valid domain.');
+  if(years!==null&&(!domain||!Number.isInteger(years)||years<1||years>10))return error('Enter the domain and a term of 1–10 years.');
+  if(!Array.isArray(body.items)||!body.items.length||body.items.length>8)return error('Add 1–8 priced services.');
+  const catalog=await packages();
+  const profiles=await setting('tax');
+  const invoiceItems=[];
+  const breakdown=new Map();
+  const tax={subtotal:0,total:0,lines:[]};
+  for(const input of body.items){
+    const pack=catalog.find(item=>item.id===input?.packageId&&item.active);
+    const amount=input?.amount;
+    if(!pack||!validAmount(amount))return error('Choose an active package and valid fee for each service.');
+    let part;
+    try {part=taxSnapshot(pack,amount,'INR',billing,profiles);}
+    catch(err){return error(err.message);}
+    invoiceItems.push({name:str(input.description,100)||pack.name,amount,sac:part.sac});
+    tax.total+=amount;
+    tax.subtotal+=part.subtotal;
+    if(part.seller){tax.seller=part.seller;tax.place=part.place;}
+    for(const line of part.lines)breakdown.set(line.label,(breakdown.get(line.label)||0)+line.amount);
+  }
+  if(!validAmount(tax.total))return error('The total exceeds the payment limit.');
+  tax.lines=[...breakdown].map(([label,amount])=>({label,amount}));
+  const created=new Date().toISOString();
+  const id='RW-'+randomUUID().replace(/-/g,'').slice(0,16).toUpperCase();
+  const offerVersion=randomUUID();
+  const key=quoteToken(id,offerVersion);
+  const template=await setting('receipt');
+  const data={name:str(body.title,90)||'Domain, hosting and backend services',customer,email,billing,domain,years,
+    currency:'INR',amount:tax.total,tax,invoiceItems,scope:lines(body.scope,8,110),term:'one-time',method:'quote',
+    offerVersion,offerHash:hash(key),receiptLines:template.lines,receiptFooter:template.footer};
+  await run('INSERT INTO orders(id,token,data,status,created_at) VALUES (?,?,?,?,?)',id,hash(token()),JSON.stringify(data),'offered',created);
+  await audit('payment request issued',id);
+  return json({id,url:quoteUrl(key),pdf:origin()+'/api/payment-request?token='+encodeURIComponent(key)},201);
+}
 async function acceptQuote(req,body){
   if(await limited('orders:'+client(req),18,600))return error('Please try again later.',429);
   if(!validToken(body.token))return error('Quote not found.',404);
@@ -186,10 +235,10 @@ async function acceptQuote(req,body){
   if(!row||row.status!=='offered')return error('This quote is no longer available for payment.',409);
   const offer=details(row);
   if(!(await methods(offer.currency)).includes(body.method))return error('This payment option is unavailable.');
-  const billing=billingDetails(body);
+  const billing=offer.invoiceItems?offer.billing:billingDetails(body);
   if(!billing)return error('Check the billing country and region.');
   let tax;
-  try {tax=taxSnapshot(offer.quoteTax.item,offer.amount,offer.currency,billing,offer.quoteTax.profiles);}
+  try {tax=offer.invoiceItems?offer.tax:taxSnapshot(offer.quoteTax.item,offer.amount,offer.currency,billing,offer.quoteTax.profiles);}
   catch(err){return error(err.message);}
   const data={...offer,method:body.method,billing,tax,...await destination(body.method)};
   const changed=await run("UPDATE orders SET data=?,status='pending' WHERE id=? AND status='offered' AND data=?",JSON.stringify(data),row.id,row.data);
@@ -244,12 +293,13 @@ export async function POST(req,{params}) {
   if(path==='order/accept')return acceptQuote(req,body);
   if(!path.startsWith('admin/')) return error('Page not found.',404);
   if(!admin(req)) return error('Sign in to continue.',401);
+  if(path==='admin/payment-request')return createInvoice(body);
   if(path==='admin/quote')return issueQuote(body);
   if(path==='admin/quote-withdraw'){
     const row=await orderById(str(body.id));
     if(!row||row.status!=='offered')return error('Only a quote awaiting acceptance can be withdrawn.',409);
     const {offerHash,offerVersion,quoteTax,...data}=details(row);
-    const changed=await run("UPDATE orders SET data=?,status='quote' WHERE id=? AND status='offered' AND data=?",JSON.stringify({...data,amount:null,receiptLines:data.baseReceiptLines||data.receiptLines}),row.id,row.data);
+    const changed=await run("UPDATE orders SET data=?,status=? WHERE id=? AND status='offered' AND data=?",JSON.stringify({...data,amount: data.invoiceItems?data.amount:null,receiptLines:data.baseReceiptLines||data.receiptLines}),data.invoiceItems?'withdrawn':'quote',row.id,row.data);
     if(!changed)return error('The quote already changed. Reload it and try again.',409);
     await audit('quote withdrawn',row.id);
     return json({ok:true});

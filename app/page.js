@@ -4,7 +4,7 @@ import { currencies, money } from '../lib/catalog.mjs';
 import { states } from '../lib/tax.mjs';
 
 const labels={bank:'Australian bank transfer (PayID / BSB)',upi:'UPI ID or QR',stripe:'Card via Stripe',razorpay:'Razorpay India',demo:'Simulated payment',quote:'Request a quote'};
-const status={pending:'Awaiting payment verification',paid:'Payment received',quote:'Quote requested',offered:'Quote ready to review','checkout-error':'Checkout unavailable'};
+const status={pending:'Awaiting payment verification',paid:'Payment received',quote:'Quote requested',offered:'Ready to review','checkout-error':'Checkout unavailable'};
 const launchSteps=[
   ['Research','Choose what fits','We shortlist providers and explain the costs.'],
   ['Setup','Configure the essentials','We connect your domain, hosting and tools.'],
@@ -89,7 +89,7 @@ function Cart({item,currency,options,quoteOnly,initialNote,initialDomain,availab
 function QuoteCheckout({order,accessKey,accepted}){
   const [feedback,setFeedback]=useState('');
   const [busy,setBusy]=useState(false);
-  if(!order.methods?.length)return <p className="notice">No payment method is available for this quote yet.</p>;
+  if(!order.methods?.length)return <p className="notice">No payment method is available for this request yet.</p>;
   return <form className="form" onSubmit={async event=>{
     event.preventDefault();setBusy(true);setFeedback('');
     try {
@@ -100,9 +100,9 @@ function QuoteCheckout({order,accessKey,accepted}){
     finally{setBusy(false);}
   }}>
     <label>Payment method<select name="method">{order.methods.map(method=><option key={method} value={method}>{labels[method]}</option>)}</select></label>
-    <BillingFields currency={order.currency}/>
+    {!order.items&&<BillingFields currency={order.currency}/>}
     {feedback&&<p role="alert" className="error">{feedback}</p>}
-    <button className="btn primary" disabled={busy}>{busy?'Opening payment…':'Accept quote and continue to payment'}</button>
+    <button className="btn primary" disabled={busy}>{busy?'Opening payment…':order.items?'Continue to payment':'Accept quote and continue to payment'}</button>
   </form>;
 }
 function Order({order,accessKey,refresh,error,accepted}){
@@ -113,12 +113,13 @@ function Order({order,accessKey,refresh,error,accepted}){
     <div className="receipt"><dl><dt>Order</dt><dd>{order.id}</dd><dt>Service</dt><dd>{order.name}</dd>
       {order.domain&&<ReceiptLine label="Domain" value={order.domain}/>}
       {order.years&&<ReceiptLine label="Requested term" value={order.years+(order.years===1?' year':' years')}/>}
+      {order.items?.map((item,index)=><ReceiptLine key={index} label={item.name} value={money(item.amount,order.currency)}/>)}
       {!!order.tax?.lines.length&&<><dt>Service fee before GST</dt><dd>{money(order.tax.subtotal,order.currency)}</dd>{order.tax.lines.map(line=><ReceiptLine key={line.label} label={line.label} value={money(line.amount,order.currency)}/>)}</>}
       {order.amount!==null&&<><dt>{paid?'Amount received':'Total'}</dt><dd>{money(order.amount,order.currency)}</dd></>}
       {paid&&<><dt>Receipt email</dt><dd>{order.receipt==='preview'?'Simulated in demo mode':order.receipt==='sent'?'Accepted by email provider':'Pending delivery'}</dd></>}
     </dl></div>
     {order.status==='offered'&&<>
-      <div className="receipt"><strong>Included scope</strong><ul className="package-scope">{order.scope?.map((line,index)=><li key={index}>{line}</li>)}</ul></div>
+      {!!order.scope?.length&&<div className="receipt"><strong>Included scope</strong><ul className="package-scope">{order.scope.map((line,index)=><li key={index}>{line}</li>)}</ul></div>}
       <QuoteCheckout order={order} accessKey={accessKey} accepted={accepted}/>
     </>}
     {order.bank&&<div className="receipt">
@@ -128,8 +129,10 @@ function Order({order,accessKey,refresh,error,accepted}){
     </div>}
     {order.upi&&<div className="receipt"><h3>Pay with UPI</h3><p>Check the payee and amount in your UPI app before paying. Use the order ID as your reference.</p>
       <div className="upi-preview"><img src={'/api/upi-qr?token='+encodeURIComponent(accessKey)} alt="UPI QR for this order" width="164" height="164"/><dl><dt>Payee</dt><dd>{order.upi.name}</dd><dt>UPI ID</dt><dd>{order.upi.id}</dd></dl></div>
+      {order.upiUrl&&<div className="order-actions"><a className="btn outline" href={order.upiUrl}>Open UPI app</a></div>}
     </div>}
     <div className="order-actions no-print">{paid&&<a className="btn primary" href={'/api/receipt?token='+encodeURIComponent(accessKey)} download>Download receipt PDF</a>}
+      {order.paymentRequest&&<a className="btn outline" href={'/api/payment-request?token='+encodeURIComponent(accessKey)} download>Download payment request PDF</a>}
       {order.checkoutUrl&&<a className="btn primary" href={order.checkoutUrl}>Continue to payment</a>}
       {!paid&&['pending','quote'].includes(order.status)&&<button className="btn outline" onClick={refresh}>{order.status==='quote'?'Check quote status':'Check payment status'}</button>}</div>
     {error&&<p className="error" role="alert">{error}</p>}
