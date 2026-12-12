@@ -15,12 +15,13 @@ const error=(message,status=400)=>json({error:message},status);
 const str=(value,max=120)=>typeof value==='string'?value.trim().slice(0,max):'';
 const lines=(value,count,width)=>str(value,2500).split(/\r?\n/).map(line=>line.trim().slice(0,width)).filter(Boolean).slice(0,count);
 const emailOk=value=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+const uniqueReceiptEmail=(primary,secondary)=>secondary.toLowerCase()===primary.toLowerCase()?'':secondary;
 const publicOrder=row=>{
   const data=details(row);
   return {id:row.id,name:data.name,status:row.status,amount:data.amount,currency:data.currency,term:data.term,domain:data.domain,years:data.years,
     method:data.method,bank:row.status==='pending'?data.bank:undefined,upi:row.status==='pending'?data.upi:undefined,
     upiUrl:row.status==='pending'&&data.upi?upiIntent(row,data):undefined,
-    items:data.invoiceItems,needsEmail:row.status==='offered'&&!data.email,
+    items:data.invoiceItems,needsEmail:row.status==='offered'&&!data.email,canAddReceiptEmail:row.status==='offered'&&!data.receiptEmail2,
     paymentRequest:!!data.invoiceItems&&['offered','pending'].includes(row.status),
     checkoutUrl:row.status==='pending'?data.checkoutUrl:undefined,
     tax:data.tax?{subtotal:data.tax.subtotal,lines:data.tax.lines}:undefined,paidAt:row.paid_at,
@@ -48,7 +49,10 @@ export async function GET(req,{params}) {
     if(path==='catalog')return json({packages:starter,methods:{},defaultCurrency:'INR',preview:true,demo:false});
     return error('Connect a persistent database to enable checkout and admin.',503);
   }
-  if(path==='catalog') return json({packages:(await packages()).filter(item=>item.active),methods:await enabled(),defaultCurrency:(await setting('storefront')).currency||'INR',demo:demo()});
+  if(path==='catalog') {
+    const tax=await setting('tax');
+    return json({packages:(await packages()).filter(item=>item.active),methods:await enabled(),defaultCurrency:(await setting('storefront')).currency||'INR',indiaBilling:tax.india?.enabled===true,demo:demo()});
+  }
   if(['order','receipt','payment-request','upi-qr'].includes(path)) {
     const key=req.nextUrl.searchParams.get('token');
     if(!validToken(key)) return error('Order not found.',404);
@@ -117,10 +121,13 @@ function billingDetails(body){
   return ['AU','IN','OTHER'].includes(billing.market)&&(!billing.state||stateName(billing.state))?billing:null;
 }
 async function destination(mode){
-  if(mode==='bank')return {bank:await bank()};
+  if(mode==='bank'){
+    const account=await bank();
+    return account.name&&(account.payid||(account.bsb&&account.number))?{bank:account}:null;
+  }
   if(mode==='upi'){
     const {name,id}=await setting('upi');
-    return {upi:{id,name}};
+    return name&&validUpiId(id)?{upi:{id,name}}:null;
   }
   return {};
 }
@@ -145,8 +152,10 @@ async function order(req,body) {
   const item=(await packages()).find(x=>x.id===packageId&&x.active);
   const currency=body.currency;
   const email=str(body.email,254);
+  const second=str(body.receiptEmail2,254);
   const name=str(body.name,100);
   if(!item||!currencies.includes(currency)||!emailOk(email)||!name) return error('Check the package and your contact details.');
+  if(second&&!emailOk(second))return error('Enter a valid second receipt email.');
   const note=str(body.note,1000);
   const wantsDomain=item.domainOptions??item.category==='Domains & DNS';
   const domain=wantsDomain?str(body.domain,253).toLowerCase():'';
@@ -154,14 +163,16 @@ async function order(req,body) {
   const configuration=wantsDomain?str(body.configuration,800):'';
   if(domain&&!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain))return error('Enter a valid domain name.');
   if(years!==null&&(!domain||!Number.isInteger(years)||years<1||years>10))return error('Enter the domain and a registration term of 1–10 years.');
-  const quote=item.term==='quote'||body.method==='quote';
+  const quote=item.term==='quote';
   const amount=quote?null:item.prices[currency];
   if(quote&&!note&&!domain&&!configuration) return error('Describe your request.');
+  if(!quote&&wantsDomain&&!domain)return error('Enter the domain you want us to set up.');
+  if(!quote&&body.expectedPrice!==undefined&&amount!==body.expectedPrice)return error('The package price changed. Reopen checkout to see the current price.',409);
   if(!quote&&(!amount||!(await methods(currency)).includes(body.method))) return error('This payment option is unavailable.');
   const mode=quote?'quote':body.method;
   const id='RW-'+randomUUID().replace(/-/g,'').slice(0,16).toUpperCase();
   const key=token();
-  const billing=billingDetails(body);
+  const billing=billingDetails({...body,market:body.market||(currency==='INR'?'IN':currency==='AUD'?'AU':'OTHER')});
   if(!billing) return error('Check the billing country and region.');
   let tax;
   if(!quote) {
@@ -169,9 +180,11 @@ async function order(req,body) {
     catch(err){return error(err.message);}
   }
   const template=await setting('receipt');
-  const data={product:item.id,name:item.name,tier:item.tier,term:item.term,currency,amount,email,customer:name,note,method:mode,billing,tax,
+  const payee=await destination(mode);
+  if(!payee)return error('This payment option is unavailable.');
+  const data={product:item.id,name:item.name,tier:item.tier,term:item.term,currency,amount,email,receiptEmail2:uniqueReceiptEmail(email,second),customer:name,note,method:mode,billing,tax,
     domain,years,configuration,scope:item.scope,receiptLines:[...(item.receiptLines||[]),...(template.lines||[])],receiptFooter:template.footer,
-    ...await destination(mode)};
+    ...payee};
   await run('INSERT INTO orders(id,token,data,status,created_at) VALUES (?,?,?,?,?)',id,hash(key),JSON.stringify(data),quote?'quote':'pending',new Date().toISOString());
   return openPayment(id,key,data);
 }
@@ -211,6 +224,7 @@ function invoiceTax(price,currency,billing,profiles){
 }
 async function createInvoice(body){
   const customer=str(body.customer,100),email=str(body.email,254);
+  const second=str(body.receiptEmail2,254);
   const legacy=body.currencies===undefined;
   const idToRevise=str(body.id);
   const previous=idToRevise?await orderById(idToRevise):null;
@@ -222,6 +236,7 @@ async function createInvoice(body){
   const domain=str(body.domain,253).toLowerCase();
   const years=body.years?Number(body.years):null;
   if(!customer||(email&&!emailOk(email)))return error('Enter the customer name and a valid email if provided.');
+  if(second&&!emailOk(second))return error('Enter a valid second receipt email.');
   if(legacy&&(!email||!billing?.address||!stateName(billing.state)))return error('Enter the customer email, Indian billing address and state.');
   if(billing?.taxId&&(!isGstin(billing.taxId)||billing.taxId.slice(0,2)!==billing.state))return error('Use a GSTIN matching the selected billing state or territory.');
   if(domain&&!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain))return error('Enter a valid domain.');
@@ -253,7 +268,7 @@ async function createInvoice(body){
   const offerVersion=randomUUID();
   const key=quoteToken(id,offerVersion);
   const template=await setting('receipt');
-  const data={name:str(body.title,90)||'Domain, hosting and backend services',customer,email,billing,domain,years,
+  const data={name:str(body.title,90)||'Domain, hosting and backend services',customer,email,receiptEmail2:uniqueReceiptEmail(email,second),billing,domain,years,
     currency,amount:price.amount,...terms,scope:lines(body.scope,8,110),term:'one-time',method:'quote',
     offerVersion,offerHash:hash(key),receiptLines:template.lines,receiptFooter:template.footer};
   if(previous){
@@ -281,13 +296,17 @@ async function acceptQuote(req,body){
   if(priced&&billing.market==='IN'&&billing.taxId&&(!isGstin(billing.taxId)||billing.taxId.slice(0,2)!==billing.state))return error('Use a GSTIN matching the selected billing state or territory.');
   const email=offer.email||str(body.email,254);
   if(!emailOk(email))return error('Enter a valid receipt email.');
+  const second=offer.receiptEmail2||str(body.receiptEmail2,254);
+  if(second&&!emailOk(second))return error('Enter a valid second receipt email.');
   let invoiceItems=offer.invoiceItems,tax;
   try {
     if(priced)({tax,invoiceItems}=invoiceTax(priced,currency,billing,offer.invoiceTaxProfiles));
     else tax=offer.invoiceItems?offer.tax:taxSnapshot(offer.quoteTax.item,offer.amount,currency,billing,offer.quoteTax.profiles);
   }
   catch(err){return error(err.message);}
-  const data={...offer,currency,amount:priced?.amount??offer.amount,email,invoiceItems,method:body.method,billing,tax,...await destination(body.method)};
+  const payee=await destination(body.method);
+  if(!payee)return error('This payment option is unavailable.');
+  const data={...offer,currency,amount:priced?.amount??offer.amount,email,receiptEmail2:uniqueReceiptEmail(email,second),invoiceItems,method:body.method,billing,tax,...payee};
   const changed=await run("UPDATE orders SET data=?,status='pending' WHERE id=? AND status='offered' AND data=?",JSON.stringify(data),row.id,row.data);
   if(!changed)return error('This quote changed or payment already started. Refresh your order.',409);
   return openPayment(row.id,body.token,data,offer);

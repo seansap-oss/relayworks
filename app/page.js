@@ -1,10 +1,11 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { currencies, money } from '../lib/catalog.mjs';
+import { currencies, money, packageLink } from '../lib/catalog.mjs';
 import { states } from '../lib/tax.mjs';
+import ShareLink from './share-link.js';
 
 const labels={bank:'Australian bank transfer (PayID / BSB)',upi:'UPI ID or QR',stripe:'Card via Stripe',razorpay:'Razorpay India',demo:'Simulated payment',quote:'Request a quote'};
-const status={pending:'Awaiting payment verification',paid:'Payment received',quote:'Quote requested',offered:'Ready to review','checkout-error':'Checkout unavailable'};
+const status={pending:'Awaiting payment',paid:'Payment received',quote:'Quote requested',offered:'Ready to review','checkout-error':'Checkout unavailable'};
 const launchSteps=[
   ['Research','Choose what fits','We shortlist providers and explain the costs.'],
   ['Setup','Configure the essentials','We connect your domain, hosting and tools.'],
@@ -42,23 +43,32 @@ function BillingFields({currency}) {
   const [market,setMarket]=useState(currency==='INR'?'IN':currency==='AUD'?'AU':'OTHER');
   return <>
     <label>Billing country<select name="market" value={market} onChange={event=>setMarket(event.target.value)}><option value="AU">Australia</option><option value="IN">India</option><option value="OTHER">Other</option></select></label>
-    {market==='IN'&&<><label>Billing state or union territory<select name="state" required defaultValue=""><option value="" disabled>Select state or territory</option>{states.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label>
-    <label>Billing address<input name="address" required maxLength={200}/></label><label>Customer GSTIN (optional)<input name="taxId" maxLength={15}/></label></>}
+    {market==='IN'&&<IndiaBillingFields/>}
     {market==='AU'&&<label>Customer ABN (optional)<input name="taxId" inputMode="numeric" pattern="[0-9 ]{11,14}" maxLength={14}/></label>}
   </>;
 }
-function Cart({item,currency,options,quoteOnly,initialNote,initialDomain,available,done}) {
-  const quote=item.term==='quote'||quoteOnly;
-  const [method,setMethod]=useState(quote?'quote':options[0]||'quote');
+function IndiaBillingFields(){
+  return <><label>Billing state or union territory<select name="state" required defaultValue=""><option value="" disabled>Select state or territory</option>{states.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label>
+    <label>Billing address<input name="address" required maxLength={200}/></label><label>Customer GSTIN (optional)<input name="taxId" maxLength={15}/></label></>;
+}
+function ReceiptEmailFields({secondOnly=false}) {
+  return <>{!secondOnly&&<label>Receipt email<input name="email" type="email" required autoComplete="email" maxLength={254}/></label>}
+    <label>Second receipt email (optional)<input name="receiptEmail2" type="email" maxLength={254}/></label></>;
+}
+function Cart({item,currency,options,prices,changeCurrency,indiaBilling,initialNote,initialDomain,available,done}) {
+  const quote=item.term==='quote';
+  const [selectedMethod,setMethod]=useState('');
   const [feedback,setFeedback]=useState('');
   const [busy,setBusy]=useState(false);
+  const method=quote?'quote':options.includes(selectedMethod)?selectedMethod:options[0];
+  const price=item.prices[currency];
   const domainOptions=item.domainOptions??item.category==='Domains & DNS';
   async function submit(event) {
     event.preventDefault();
     setBusy(true);setFeedback('');
     try {
       const form=Object.fromEntries(new FormData(event.currentTarget));
-      const result=await api('order',{...form,packageId:item.id,currency,method});
+      const result=await api('order',{...form,packageId:item.id,currency,method,expectedPrice:quote?undefined:price});
       remember(result.token);
       if(result.url) window.location.assign(result.url);
       else done(result.token,result.order);
@@ -66,24 +76,26 @@ function Cart({item,currency,options,quoteOnly,initialNote,initialDomain,availab
     finally {setBusy(false);}
   }
   return <form className="form" onSubmit={submit}>
-    <div className="summary"><strong>{item.name}{item.tier?' · '+item.tier:''}</strong><strong>{method==='quote'?'Custom quote':money(item.prices[currency],currency)}</strong></div>
-    <p className="quiet">Guest checkout. The price covers the RelayWorks service and includes GST where applicable. We quote any provider charges for approval.</p>
-    {!!item.scope?.length&&<ul className="package-scope">{item.scope.map((entry,index)=><li key={index}>{entry}</li>)}</ul>}
-    {item.providerUrl&&<a className="link provider-link" href={item.providerUrl} target="_blank" rel="noopener noreferrer">View recommended provider</a>}
-    <div className="two"><label>Your name<input name="name" required autoComplete="name" maxLength={100}/></label><label>Receipt email<input name="email" type="email" required autoComplete="email" maxLength={254}/></label></div>
-    {quote||!options.length?null:<label>Payment method<select value={method} onChange={event=>setMethod(event.target.value)}>{[...options,'quote'].map(option=><option key={option} value={option}>{labels[option]}</option>)}</select></label>}
-    {method!=='quote'&&<BillingFields currency={currency}/>}
+    <div className="summary"><strong>{item.name}</strong><strong>{quote?'Custom quote':money(price,currency)}</strong></div>
+    {!quote&&prices.length>1&&<label>Currency<select value={currency} onChange={event=>{changeCurrency(event.target.value);setFeedback('');}}>{prices.map(code=><option key={code} value={code}>{money(item.prices[code],code)}</option>)}</select></label>}
+    {!quote&&<p className="quiet">Includes applicable GST. {item.term!=='one-time'&&'Covers one '+item.term+'. Renewals are billed separately. '}{domainOptions?'Domain and registrar charges are separate.':'Third-party charges are separate.'}</p>}
+    {(!!item.scope?.length||item.providerUrl)&&<details><summary>Service details</summary>
+      {!!item.scope?.length&&<ul className="package-scope">{item.scope.map((entry,index)=><li key={index}>{entry}</li>)}</ul>}
+      {item.providerUrl&&<a className="link provider-link" href={item.providerUrl} target="_blank" rel="noopener noreferrer">View recommended provider</a>}
+    </details>}
+    <label>Your name<input name="name" required autoComplete="name" maxLength={100}/></label>
+    <div className="two"><ReceiptEmailFields/></div>
     {domainOptions&&<>
-      <div className="two"><label>Domain name<input name="domain" placeholder="yourbusiness.com" maxLength={253} defaultValue={initialDomain}/></label><label>Registration term (years)<input name="years" type="number" min="1" max="10" step="1" placeholder="e.g. 2 or 5"/></label></div>
-      <label>Domain and DNS configuration<textarea name="configuration" rows={3} maxLength={800} placeholder="Nameservers, DNS records, email, SSL, hosting or other setup"/></label>
+      <label>Domain name<input name="domain" required={!quote} placeholder="yourbusiness.com" maxLength={253} defaultValue={initialDomain}/></label>
+      {quote&&<><label>Registration term (years)<input name="years" type="number" min="1" max="10" step="1" placeholder="e.g. 2 or 5"/></label>
+      <label>Domain and DNS configuration<textarea name="configuration" rows={3} maxLength={800}/></label></>}
     </>}
-    {method==='quote'?<label>Tell us what you need<textarea name="note" required={!domainOptions} rows={4} maxLength={1000} defaultValue={initialNote}/></label>:<label>Project details (optional)<textarea name="note" rows={2} maxLength={1000} defaultValue={initialNote}/></label>}
-    {!available?<p className="notice">Order submissions are awaiting store setup. You can still review this package and its options.</p>:!quote&&!options.length&&<p className="notice">Request a quote for this service while payment setup is pending.</p>}
-    {method==='bank'&&<p className="quiet">You’ll receive transfer instructions and an order reference. We email the receipt after matching your payment to the order.</p>}
-    {method==='upi'&&<p className="quiet">Scan the order's QR code or enter the merchant UPI ID. Your receipt will be available after we confirm the credit.</p>}
-    {method!=='quote'&&item.term!=='one-time'&&<p className="quiet">Covers one {item.term}. Renewals are billed separately.</p>}
+    {quote&&<label>Tell us what you need<textarea name="note" required={!domainOptions} rows={4} maxLength={1000} defaultValue={initialNote}/></label>}
+    {!quote&&method&&currency==='INR'&&indiaBilling&&item.gstIN>0&&<IndiaBillingFields/>}
+    {!quote&&options.length>1&&<label>Payment method<select value={method} onChange={event=>setMethod(event.target.value)}>{options.map(option=><option key={option} value={option}>{labels[option]}</option>)}</select></label>}
+    {(!available||!method)&&<p className="notice">{!available?'Checkout is temporarily unavailable.':'Payments in '+currency+' are currently unavailable.'}</p>}
     {feedback&&<p className="error" role="alert">{feedback}</p>}
-    <button className="btn primary" disabled={busy||!available}>{busy?'Working…':method==='quote'?'Send quote request':method==='bank'?'Get transfer instructions':method==='upi'?'Show UPI details':'Continue to payment'}</button>
+    <button className="btn primary" disabled={busy||!available||!method}>{busy?'Opening…':quote?'Send quote request':method==='upi'?'Pay with UPI':method==='bank'?'Pay by bank transfer':'Continue to payment'}</button>
   </form>;
 }
 function QuoteCheckout({order,choice,accessKey,accepted}){
@@ -102,7 +114,7 @@ function QuoteCheckout({order,choice,accessKey,accepted}){
     finally{setBusy(false);}
   }}>
     <label>Payment method<select name="method">{methods.map(method=><option key={method} value={method}>{labels[method]}</option>)}</select></label>
-    {order.needsEmail&&<label>Receipt email<input name="email" type="email" autoComplete="email" maxLength={254} required/></label>}
+    {order.canAddReceiptEmail?<div className="two"><ReceiptEmailFields secondOnly={!order.needsEmail}/></div>:order.needsEmail&&<label>Receipt email<input name="email" type="email" autoComplete="email" maxLength={254} required/></label>}
     {(choice||!order.items)&&<BillingFields currency={currency}/>}
     {feedback&&<p role="alert" className="error">{feedback}</p>}
     <button className="btn primary" disabled={busy}>{busy?'Opening payment…':order.items?'Continue to payment':'Accept quote and continue to payment'}</button>
@@ -144,10 +156,15 @@ function Order({order,accessKey,refresh,error,accepted,preferredCurrency}){
       {order.paymentRequest&&<a className="btn outline" href={'/api/payment-request?token='+encodeURIComponent(accessKey)+'&currency='+currency} download>Download payment request PDF</a>}
       {order.checkoutUrl&&<a className="btn primary" href={order.checkoutUrl}>Continue to payment</a>}
       {!paid&&['pending','quote'].includes(order.status)&&<button className="btn outline" onClick={refresh}>{order.status==='quote'?'Check quote status':'Check payment status'}</button>}</div>
+    {order.status==='pending'&&<ShareLink href={'/?order='+encodeURIComponent(accessKey)} label="Copy private payment link"/>}
     {error&&<p className="error" role="alert">{error}</p>}
   </div>;
 }
 function ReceiptLine({label,value}){return <><dt>{label}</dt><dd>{value}</dd></>;}
+function packageCurrency(item,preferred,methods){
+  if(item.term==='quote'||item.prices[preferred])return preferred;
+  return currencies.find(code=>item.prices[code]&&methods[code]?.length)||currencies.find(code=>item.prices[code]);
+}
 function CopyrightShortcut(){
   const hold=useRef(null);
   function stop(){clearTimeout(hold.current);hold.current=null;}
@@ -168,9 +185,20 @@ export default function Store() {
   const [problem,setProblem]=useState('');
   const [loadMessage,setLoadMessage]=useState('Loading services…');
   useEffect(()=>{
-    api('catalog').then(result=>{setCatalog(result);if(!currencyChosen.current)setCurrency(result.defaultCurrency||'INR');setLoadMessage('No services in this category.');}).catch(e=>setLoadMessage(e.message));
     const params=new URL(window.location.href).searchParams;
     const key=params.get('order');
+    const packageId=params.get('package');
+    api('catalog').then(result=>{
+      const defaultCurrency=result.defaultCurrency||'INR';
+      setCatalog(result);
+      if(!currencyChosen.current)setCurrency(defaultCurrency);
+      if(!key&&packageId){
+        const item=result.packages.find(entry=>entry.id===packageId);
+        const preferred=currencies.includes(params.get('currency'))?params.get('currency'):defaultCurrency;
+        setPanel(current=>current||(item?{type:'cart',item,currency:packageCurrency(item,preferred,result.methods)}:{type:'missing-package'}));
+      }
+      setLoadMessage('No services in this category.');
+    }).catch(e=>setLoadMessage(e.message));
     if(key){
       remember(key);openOrder(key,params.get('currency'));
       window.history.replaceState({},'',window.location.pathname);
@@ -191,7 +219,15 @@ export default function Store() {
   const subcategories=[...new Set(catalog.packages.filter(item=>item.category===category).map(item=>item.subcategory).filter(Boolean))];
   const shown=catalog.packages.filter(item=>(!category||item.category===category)&&(!subcategory||item.subcategory===subcategory));
   function choose(item,note='',domain=''){
-    if(item)setPanel({type:'cart',item,note,domain});
+    if(item)setPanel({type:'cart',item,note,domain,currency:packageCurrency(item,currency,catalog.methods)});
+  }
+  function closePackage(){
+    setPanel(null);
+    const url=new URL(window.location.href);
+    if(url.searchParams.has('package')){
+      url.searchParams.delete('package');url.searchParams.delete('currency');
+      window.history.replaceState({},'',url.pathname+url.search+url.hash);
+    }
   }
   async function openOrder(key,preferredCurrency){
     setPanel(current=>current?.key===key?current:{type:'order',key,preferredCurrency});
@@ -228,10 +264,13 @@ export default function Store() {
     {subcategories.length>0&&<div className="filters" aria-label="Subcategories">{['',...subcategories].map(name=><button className="filter" key={name} aria-pressed={name===subcategory} onClick={()=>setSubcategory(name)}>{name||'All subcategories'}</button>)}</div>}
     {!shown.length&&<p className="empty">{loadMessage}</p>}
     <div className="cards">{shown.map(item=>{
-      const price=item.prices[currency];
+      const code=packageCurrency(item,currency,catalog.methods);
+      const price=item.term==='quote'?null:item.prices[code];
+      const link=packageLink(item.id,code);
       return <article key={item.id} className="card"><div className="category-label"><span>{item.subcategory||item.category}</span>{item.tier&&<span className={'tier '+item.tier.toLowerCase()}>{item.tier}</span>}</div><h3>{item.name}</h3><p>{item.description}</p>
-        <div className="price">{price?money(price,currency):'Custom quote'} {price&&<small>{item.term==='one-time'?'one-time':'/ '+item.term}</small>}</div>
-        <button className={'btn '+(item.id==='hosting'?'primary':'outline')} onClick={()=>choose(item)} aria-label={(price?'Purchase ':'Request a quote for ')+item.name}>{price?'Purchase':'Request a quote'}<span aria-hidden="true">+</span></button>
+        <div className="price">{price?money(price,code):'Custom quote'} {price&&<small>{item.term==='one-time'?'one-time':'/ '+item.term}</small>}</div>
+        <a className={'btn '+(item.id==='hosting'?'primary':'outline')} href={link} onClick={event=>{if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;event.preventDefault();choose(item);}} aria-label={(price?'Buy ':'Request a quote for ')+item.name}>{price?'Buy now':'Request a quote'}<span aria-hidden="true">→</span></a>
+        <ShareLink href={link} label="Copy package link"/>
       </article>;
     })}</div></section>
     <section className="wrap domain" id="domains"><div><h2>Find your domain</h2><p>Share a name. We’ll check availability, recommend a registrar, and help you register, transfer, or connect it.</p></div>
@@ -242,12 +281,13 @@ export default function Store() {
       const item=catalog.packages.find(entry=>entry.id==='domain');
       if(!item){setProblem('Domain registration is currently unavailable.');return;}
       setProblem('');choose(item,'Please check registration or transfer.',host);
-    }}><input aria-label="Domain name" placeholder="yourbusiness.com" value={domain} onChange={event=>setDomain(event.target.value)} required/><button className="btn primary">Request a check</button></form>
+    }}><input aria-label="Domain name" placeholder="yourbusiness.com" value={domain} onChange={event=>setDomain(event.target.value)} required/><button className="btn primary">Continue to domain setup</button></form>
     {problem&&<p className="error" role="alert">{problem}</p>}</div></section>
    </main>
    <footer className="footer"><div className="wrap foot"><Brand/><div className="quiet"><CopyrightShortcut/> RelayWorks</div></div></footer>
-   {cart&&<Modal close={()=>setPanel(null)} title={cart.prices[currency]?'Checkout':'Request a quote'}><Cart key={cart.id} item={cart} currency={currency} options={catalog.methods[currency]||[]} quoteOnly={!cart.prices[currency]} initialNote={panel.note} initialDomain={panel.domain} available={!catalog.preview} done={(key,order)=>setPanel({type:'order',key,order})}/></Modal>}
-   {panel?.type==='order'&&<Modal close={()=>setPanel(null)} title={panel.order?.status==='paid'?'Payment receipt':'Order details'}><Order key={panel.key} order={panel.order} accessKey={panel.key} error={panel.error} preferredCurrency={panel.preferredCurrency} refresh={()=>openOrder(panel.key)} accepted={order=>setPanel({...panel,order})}/></Modal>}
+   {cart&&<Modal close={closePackage} title={cart.term==='quote'?'Request a quote':'Checkout'}><Cart key={cart.id} item={cart} currency={panel.currency} prices={currencies.filter(code=>cart.prices[code])} options={catalog.methods[panel.currency]||[]} indiaBilling={catalog.indiaBilling} changeCurrency={code=>setPanel({...panel,currency:code})} initialNote={panel.note} initialDomain={panel.domain} available={!catalog.preview} done={(key,order)=>{closePackage();setPanel({type:'order',key,order});}}/></Modal>}
+   {panel?.type==='missing-package'&&<Modal close={closePackage} title="Package unavailable"><p>This package is no longer listed. Browse current services below.</p></Modal>}
+   {panel?.type==='order'&&<Modal close={()=>setPanel(null)} title={panel.order?.status==='paid'?'Payment receipt':panel.order?.status==='pending'?'Payment':'Order details'}><Order key={panel.key} order={panel.order} accessKey={panel.key} error={panel.error} preferredCurrency={panel.preferredCurrency} refresh={()=>openOrder(panel.key)} accepted={order=>setPanel({...panel,order})}/></Modal>}
    {panel?.type==='dashboard'&&<Modal close={()=>setPanel(null)} title="Your orders"><div className="stack">{panel.orders.length?panel.orders.map(order=><div className="order" key={order.key}><div><strong>{order.name}</strong><div className="quiet">{status[order.status]} · {order.id}</div></div><button className="btn outline" onClick={()=>openOrder(order.key)}>View</button></div>):<p className="empty">Orders placed in this browser appear here.</p>}</div></Modal>}
   </>;
 }

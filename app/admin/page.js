@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { currencies, money } from '../../lib/catalog.mjs';
+import { currencies, money, packageLink } from '../../lib/catalog.mjs';
+import ShareLink from '../share-link.js';
 
 const status={pending:'Awaiting payment',paid:'Payment received',quote:'Quote requested',offered:'Ready to share',withdrawn:'Withdrawn','checkout-error':'Checkout error'};
 const methods={bank:'Bank transfer',upi:'UPI direct transfer',demo:'Demo payment',razorpay:'Razorpay',stripe:'Stripe',quote:'Quote'};
@@ -30,6 +31,7 @@ function PackageForm({item,categories,save,busy}) {
       scope:form.scope,receiptLines:form.receiptLines,providerUrl:form.providerUrl,domainOptions:form.domainOptions==='on'},'Package saved.');
   }}>
     <h2>{item.id?'Edit package':'New package'}</h2>
+    {item.id&&item.active&&<ShareLink href={packageLink(item.id)} label="Copy public package link"/>}
     <label>Package name<input name="name" required maxLength={90} defaultValue={item.name}/></label>
     <div className="two">
       <label>Category<input name="category" list="category-options" required maxLength={60} defaultValue={item.category}/></label>
@@ -39,11 +41,11 @@ function PackageForm({item,categories,save,busy}) {
     <label>Description<textarea name="description" maxLength={650} required rows={3} defaultValue={item.description}/></label>
     <label>Included scope, one item per line<textarea name="scope" maxLength={880} rows={4} defaultValue={(item.scope||[]).join('\n')} placeholder="DNS configuration&#10;Email routing&#10;Handover and documentation"/></label>
     <label>Recommended provider link (optional)<input name="providerUrl" type="url" maxLength={450} defaultValue={item.providerUrl} placeholder="https://…"/></label>
-    <label className="checkbox"><input name="domainOptions" type="checkbox" defaultChecked={item.domainOptions??item.category==='Domains & DNS'}/> Ask for domain, years and DNS configuration at checkout</label>
+    <label className="checkbox"><input name="domainOptions" type="checkbox" defaultChecked={item.domainOptions??item.category==='Domains & DNS'}/> Collect a domain name at checkout. Custom requests also show term and DNS fields.</label>
     <label>Package receipt lines, one per line<textarea name="receiptLines" maxLength={500} rows={3} defaultValue={(item.receiptLines||[]).join('\n')} /></label>
     <div className="two"><label>Service tier<select name="tier" defaultValue={item.tier||''}><option value="">No tier</option><option>Basic</option><option>Medium</option><option>Custom</option></select></label>
-    <label>Billing<select value={term} onChange={event=>setTerm(event.target.value)}><option value="one-time">One-time</option><option value="month">One month</option><option value="year">One year</option><option value="quote">Custom quote</option></select></label></div>
-    {term!=='quote'&&<fieldset><legend>Prices</legend><div className="two">{currencies.map(code=><label key={code}>{code}<input name={code} inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" placeholder="Quote only" defaultValue={item.prices[code]?String(item.prices[code]/100):''}/></label>)}</div><p className="quiet">Leave a currency blank to offer a quote in that currency.</p></fieldset>}
+    <label>Checkout type<select value={term} onChange={event=>setTerm(event.target.value)}><option value="one-time">Buy now · One-time</option><option value="month">Buy now · One month</option><option value="year">Buy now · One year</option><option value="quote">Request a custom quote</option></select></label></div>
+    {term!=='quote'&&<fieldset><legend>Prices</legend><div className="two">{currencies.map(code=><label key={code}>{code}<input name={code} inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" placeholder="Unavailable" defaultValue={item.prices[code]?String(item.prices[code]/100):''}/></label>)}</div><p className="quiet">Set a price for each currency customers can choose.</p></fieldset>}
     <fieldset><legend>GST for this service</legend>
       <label className="checkbox"><input type="checkbox" name="gstAU" defaultChecked={item.gstAU}/> Australian standard GST</label>
       <div className="two"><label>India GST rate (%)<input name="gstIN" type="number" min="0" max="40" step="0.01" defaultValue={item.gstIN?item.gstIN/100:0}/></label>
@@ -127,7 +129,7 @@ function Fulfilment({orders,save,busy,editInvoice}) {
     {orders.length===0&&<p className="empty">New orders and quote requests will appear here.</p>}
     {orders.map(order=><article className="admin-card stack" key={order.id}>
       <div className="summary"><strong>{order.name}</strong><strong>{status[order.status]}</strong></div>
-      <p>{order.customer}{order.email?' · '+order.email:' · Email collected at checkout'}</p>
+      <p>{order.customer}{order.email?' · '+order.email:' · Email collected at checkout'}{order.receiptEmail2&&' · '+order.receiptEmail2}</p>
       <p className="quiet">{order.id} · {methods[order.method]}{order.amount&&' · '+money(order.amount,order.currency)}</p>
       {order.note&&<p className="order-note">{order.note}</p>}
       {order.domain&&<p className="quiet">Domain: {order.domain}{order.years?' · '+order.years+' year(s) requested':''}</p>}
@@ -177,8 +179,8 @@ function InvoiceForm({packages,save,busy,result,methods,initial}){
     <form className="form admin-card" onSubmit={event=>{
       event.preventDefault();
       const values=Object.fromEntries(new FormData(event.currentTarget));
-      const {customer,email,title,domain,years,scope}=values;
-      save('/payment-request',{id:initial?.id,customer,email,title,domain,years,scope,currencies:selected,
+      const {customer,email,receiptEmail2,title,domain,years,scope}=values;
+      save('/payment-request',{id:initial?.id,customer,email,receiptEmail2,title,domain,years,scope,currencies:selected,
         items:rows.map(row=>({packageId:row.packageId,prices:Object.fromEntries(selected.map(code=>[code,minorUnits(row.prices[code]||'')])),description:values['description-'+row.key]}))},initial?'Updated payment link is ready to share.':'Payment request created.');
     }}>
       <h2>{initial?'Edit payment request':'Create a payment request'}</h2>
@@ -195,6 +197,7 @@ function InvoiceForm({packages,save,busy,result,methods,initial}){
       <p className="quiet">The first currency is shown by default. Prices are the exact totals including any applicable GST.</p>
       {selected.some(code=>!methods[code]?.some(method=>code==='INR'?['upi','razorpay'].includes(method):['bank','stripe'].includes(method)))&&<p className="notice">One or more selected currencies still need a live payment method in Payment settings.</p>}
       <div className="two"><label>Client name<input name="customer" defaultValue={initial?.customer} maxLength={100} required/></label><label>Client email (optional)<input name="email" defaultValue={initial?.email} type="email" maxLength={254} placeholder="Leave blank to collect at checkout"/></label></div>
+      <label>Second receipt email (optional)<input name="receiptEmail2" defaultValue={initial?.receiptEmail2} type="email" maxLength={254}/></label>
       <label>Project title<input name="title" defaultValue={initial?.name} maxLength={90} placeholder="Domain, hosting and backend services"/></label>
       <div className="two"><label>Domain (optional)<input name="domain" defaultValue={initial?.domain} maxLength={253} placeholder="example.com"/></label><label>Registration term in years<input name="years" defaultValue={initial?.years||''} type="number" min="1" max="10" step="1"/></label></div>
       {rows.map((row,index)=><fieldset className="form invoice-item" key={row.key}><legend>Service {index+1}</legend>
@@ -286,7 +289,7 @@ export default function Admin(){
       {panel==='cat'&&<div className="admin-grid"><section className="admin-card stack"><h2>Service menu</h2><button className="btn primary" onClick={()=>setEditing('new')}>Add package</button>
         {data.packages.map(item=><button key={item.id} className={'package-row '+(editing===item.id?'selected':'')} onClick={()=>setEditing(item.id)}><strong>{item.name}</strong><span>{item.category}{item.subcategory?' / '+item.subcategory:''}{item.active?'':' · Hidden'}</span></button>)}
       </section><PackageForm key={editing+JSON.stringify(data.packages.find(item=>item.id===editing))} item={data.packages.find(item=>item.id===editing)||empty} categories={[...new Set(data.packages.map(item=>item.category))]} save={save} busy={busy}/></div>}
-      {panel==='pay'&&<div className="admin-grid"><div className="admin-card stack"><h2>Enabled methods</h2>{currencies.map(currency=><div key={currency} className="order"><strong>{currency}</strong><span>{data.methods[currency].map(method=>methods[method]).join(', ')||'Quote only'}</span></div>)}<p className="notice">{data.demo?'Receipt email is simulated in demo mode.':data.emailReady?'Receipt email settings are present. Verify delivery with a controlled test.':'Set RESEND_API_KEY and RECEIPT_FROM to enable live payments and receipt email.'}</p><p className="quiet">Configure provider credentials and the sender address on the server.</p></div><div className="stack"><BankForm key={JSON.stringify(data.bank)} info={data.bank} save={save} busy={busy}/><UpiForm key={data.upi.id+Boolean(data.upi.qr)} info={data.upi} save={save} busy={busy}/></div></div>}
+      {panel==='pay'&&<div className="admin-grid"><div className="admin-card stack"><h2>Enabled methods</h2>{currencies.map(currency=><div key={currency} className="order"><strong>{currency}</strong><span>{data.methods[currency].map(method=>methods[method]).join(', ')||'Unavailable'}</span></div>)}<p className="notice">{data.demo?'Receipt email is simulated in demo mode.':data.emailReady?'Receipt email settings are present. Verify delivery with a controlled test.':'Set RESEND_API_KEY and RECEIPT_FROM for automatic receipt emails. Customers can download their PDF after you confirm the transfer.'}</p></div><div className="stack"><BankForm key={JSON.stringify(data.bank)} info={data.bank} save={save} busy={busy}/><UpiForm key={data.upi.id+Boolean(data.upi.qr)} info={data.upi} save={save} busy={busy}/></div></div>}
       {panel==='tax'&&<div className="admin-grid"><TaxForm key={JSON.stringify(data.tax)} info={data.tax} save={save} busy={busy}/><ReceiptTemplate key={JSON.stringify(data.receipt)} info={data.receipt} save={save} busy={busy}/></div>}
       {panel==='orders'&&<Fulfilment orders={data.orders} save={save} busy={busy} editInvoice={order=>{setInvoiceDraft(order);setInvoice(null);setFeedback(null);setPanel('invoice');}}/>}
     </>}
