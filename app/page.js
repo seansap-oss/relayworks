@@ -1,4 +1,5 @@
 import Store from './store';
+import { publishedGuides } from '../lib/guides.mjs';
 import { packages, setting, storageAvailable } from '../lib/db.mjs';
 import { starter } from '../lib/catalog.mjs';
 import { origin } from '../lib/security.mjs';
@@ -28,6 +29,6 @@ export default async function Home(){
   const initial={packages:active,methods:{},defaultCurrency:settings.currency||'INR',preview:true};
   return <>
     <script type="application/ld+json" dangerouslySetInnerHTML={{__html:JSON.stringify(business).replaceAll('<','\\u003c')}}/>
-    <Store initial={initial} blogEnabled={Boolean(process.env.POLARRANK_READ_TOKEN)}/>
+    <Store initial={initial} blogEnabled={Boolean((await publishedGuides()).length||process.env.POLARRANK_READ_TOKEN)}/>
   </>;
 }

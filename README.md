@@ -4,9 +4,13 @@ A Next.js storefront and password-protected admin. It uses Node 24 and a local S
 
 ## Run locally
 
+### RelayWorks guides
+
+Admin → Search & guides lets you draft, edit, publish and unpublish native Markdown guides. The three starter guides are editable. Native slugs use the reserved rw- prefix. The guide’s package link tags orders with the referring guide and the dashboard aggregates confirmed payments separately for each currency. Attribution is based on the URL and does not establish the original search source.
+
 ### Optional Polar Rank publishing
 
-Set `APP_URL` to the public site origin. In Polar Rank, select Website → Next.js blog and enter the public URL ending in `/blog`. Set `POLARRANK_READ_TOKEN` in the server environment and redeploy. The reader fetches published articles server-side and caches them for 30 minutes. For immediate refresh, set a random `POLARRANK_REVALIDATE_SECRET` on the server and use the same secret for Polar Rank’s webhook at `/api/revalidate`. Test the connection, then check the first published article and `/sitemap.xml`. The storefront hides the blog link while the token is absent.
+Set `APP_URL` to the public site origin. In Polar Rank, select Website → Next.js blog and enter the public URL ending in `/blog`. Set `POLARRANK_READ_TOKEN` in the server environment and redeploy. The reader fetches published articles server-side and caches them for 30 minutes. For immediate refresh, set a random `POLARRANK_REVALIDATE_SECRET` on the server and use the same secret for Polar Rank’s webhook at `/api/revalidate`. Test the connection, then check the first published article and `/sitemap.xml`. Native guides work independently of this integration.
 
 ### Development setup
 

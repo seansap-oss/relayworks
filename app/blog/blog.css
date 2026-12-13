@@ -6,3 +6,6 @@
 .guides img{max-width:100%;height:auto}
 .guides pre,.guides table{display:block;overflow:auto}
 .guides nav{display:flex;gap:2rem;margin-top:2.5rem;border-top:1px solid var(--line);padding-top:1rem}
+.guide-service{background:#edf4ff;border-radius:14px;margin:2rem 0;padding:1.5rem}
+.guide-service strong{font-size:1.3rem}
+.guides .guide-service a{color:white;text-decoration:none}

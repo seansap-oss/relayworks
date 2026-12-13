@@ -68,7 +68,8 @@ function Cart({item,currency,options,prices,changeCurrency,indiaBilling,initialN
     setBusy(true);setFeedback('');
     try {
       const form=Object.fromEntries(new FormData(event.currentTarget));
-      const result=await api('order',{...form,packageId:item.id,currency,method,expectedPrice:quote?undefined:price});
+      const guide=new URLSearchParams(window.location.search).get('guide');
+      const result=await api('order',{...form,guide,packageId:item.id,currency,method,expectedPrice:quote?undefined:price});
       remember(result.token);
       if(result.url) window.location.assign(result.url);
       else done(result.token,result.order);
@@ -225,7 +226,7 @@ export default function Store({initial,blogEnabled}) {
     setPanel(null);
     const url=new URL(window.location.href);
     if(url.searchParams.has('package')){
-      url.searchParams.delete('package');url.searchParams.delete('currency');
+      url.searchParams.delete('package');url.searchParams.delete('currency');url.searchParams.delete('guide');
       window.history.replaceState({},'',url.pathname+url.search+url.hash);
     }
   }

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { guides, publishedGuides, guideSales, saveGuide } from '../../../lib/guides.mjs';
 import { randomUUID } from 'node:crypto';
 import { currencies, starter } from '../../../lib/catalog.mjs';
 import { all, audit, bank, details, get, limited, orderById, packages, run, saveSetting, setting, storageAvailable } from '../../../lib/db.mjs';
@@ -87,7 +88,7 @@ export async function GET(req,{params}) {
       const shareable=row.status==='offered'||order.invoiceItems&&['pending','paid'].includes(row.status);
       return {...publicOrder(row),...order,quoteUrl:shareable&&key&&hash(key)===offerHash?quoteUrl(key):undefined};
     });
-    return json({packages:await packages(),bank:await bank(),upi:await setting('upi'),tax:await setting('tax'),receipt:await setting('receipt'),storefront:await setting('storefront'),orders,methods:await enabled(),demo:demo(),emailReady:emailReady()});
+    return json({guides:await guides(),sales:await guideSales(),packages:await packages(),bank:await bank(),upi:await setting('upi'),tax:await setting('tax'),receipt:await setting('receipt'),storefront:await setting('storefront'),orders,methods:await enabled(),demo:demo(),emailReady:emailReady()});
   }
   return error('Page not found.',404);
 }
@@ -181,10 +182,11 @@ async function order(req,body) {
   }
   const template=await setting('receipt');
   const payee=await destination(mode);
+  const guide=body.guide&&(await publishedGuides()).find(entry=>entry.slug===body.guide&&entry.packageId===item.id);
   if(!payee)return error('This payment option is unavailable.');
   const data={product:item.id,name:item.name,tier:item.tier,term:item.term,currency,amount,email,receiptEmail2:uniqueReceiptEmail(email,second),customer:name,note,method:mode,billing,tax,
     domain,years,configuration,scope:item.scope,receiptLines:[...(item.receiptLines||[]),...(template.lines||[])],receiptFooter:template.footer,
-    ...payee};
+    guide:guide?.slug,...payee};
   await run('INSERT INTO orders(id,token,data,status,created_at) VALUES (?,?,?,?,?)',id,hash(key),JSON.stringify(data),quote?'quote':'pending',new Date().toISOString());
   return openPayment(id,key,data);
 }
@@ -359,6 +361,13 @@ export async function POST(req,{params}) {
   if(path==='order/accept')return acceptQuote(req,body);
   if(!path.startsWith('admin/')) return error('Page not found.',404);
   if(!admin(req)) return error('Sign in to continue.',401);
+  if(path==='admin/guide'){
+    const result=await saveGuide(body);
+    if(!result)return error('Complete all guide fields and select an active package before publishing.');
+    if(result==='conflict')return error('This guide changed or its URL is taken. Reload before saving.',409);
+    await audit(body.published?'guide published':'guide saved as draft',body.slug);
+    return json({slug:body.slug});
+  }
   if(path==='admin/storefront'){
     if(!currencies.includes(body.currency))return error('Choose a supported storefront currency.');
     await saveSetting('storefront',{currency:body.currency});
