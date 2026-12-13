@@ -18,8 +18,9 @@ function draftFor(pack){
   };
 }
 
-function QueryIdeas({choose}){
+function QueryIdeas({choose,api,connected}){
   const [source,setSource]=useState('');
+  const [message,setMessage]=useState('');
   const ideas=source.split(/\r?\n/).map(line=>{
     const [query,clicks,impressions]=line.split('\t');
     return {query:query.trim(),clicks:Number(clicks?.replaceAll(',','')),impressions:Number(impressions?.replaceAll(',',''))};
@@ -28,6 +29,15 @@ function QueryIdeas({choose}){
   return <details>
     <summary>Find topics from Google Search Console</summary>
     <div className="form">
+      {connected&&<button type="button" className="btn outline" onClick={async ()=>{
+        setMessage('Loading…');
+        try{
+          const result=await api('/growth/queries',{});
+          setSource(result.source);
+          setMessage(result.source?'Loaded 28 days of queries ending three days ago.':'No queries returned.');
+        }catch(error){setMessage(error.message);}
+      }}>Import Search Console queries</button>}
+      {message&&<p role="status">{message}</p>}
       <label>Paste spreadsheet rows in query, clicks, impressions order
         <textarea rows={4} value={source} maxLength={100000} onChange={event=>setSource(event.target.value)} placeholder="Copy the first three columns from the Queries tab"/>
       </label>
@@ -40,8 +50,16 @@ function QueryIdeas({choose}){
   </details>;
 }
 
-function Editor({initial,packages,save,busy}){
+function Editor({initial,packages,save,busy,api,connections}){
   const [guide,setGuide]=useState(initial);
+  const [suggestion,setSuggestion]=useState('');
+  const [generating,setGenerating]=useState(false);
+  const [problem,setProblem]=useState('');
+  const [date,setDate]=useState(()=>{
+    if(!initial.publishAt)return '';
+    const time=new Date(initial.publishAt);
+    return new Date(time.getTime()-time.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  });
   const field=name=>({value:guide[name],onChange:event=>setGuide({...guide,[name]:event.target.value}),required:true});
   const headings=guide.body.match(/^## .+/gm)||[];
   const checks=[
@@ -54,28 +72,47 @@ function Editor({initial,packages,save,busy}){
   const tips=checks.filter(([ok])=>!ok);
   return <form className="admin-card form" onSubmit={event=>{
     event.preventDefault();
-    const published=event.nativeEvent.submitter.value==='publish';
-    save('/guide',{...guide,published},published?'Guide published.':'Guide saved privately.');
+    const intent=event.nativeEvent.submitter?.value;
+    const published=intent==='publish';
+    const publishAt=intent==='schedule'&&date?new Date(date).toISOString():null;
+    if(intent==='schedule'&&(!publishAt||Date.parse(publishAt)<=Date.now())){setProblem('Choose a future time.');return;}
+    save('/guide',{...guide,published,publishAt},published?'Guide published.':publishAt?'Publication scheduled.':'Guide saved privately.');
   }}>
     <h2>{initial.published?'Edit published guide':'Guide editor'}</h2>
     <label>Service package<select {...field('packageId')}>{packages.map(pack=><option key={pack.id} value={pack.id}>{pack.name}{!pack.active?' (hidden)':''}</option>)}</select></label>
     <label>Target search phrase<input {...field('keyword')} maxLength={120}/></label>
-    <QueryIdeas choose={keyword=>setGuide({...guide,keyword})}/>
+    <QueryIdeas api={api} connected={connections.Google} choose={keyword=>setGuide({...guide,keyword})}/>
     <label>Title<input {...field('title')} maxLength={150}/></label>
     <label>Guide URL after /blog/<input {...field('slug')} readOnly={initial.saved} pattern="rw-[a-z0-9]+(-[a-z0-9]+)*" title="Start with rw- and use lowercase words separated by hyphens" maxLength={100}/></label>
     <label>Search description<textarea {...field('description')} rows={3} maxLength={300}/></label>
     <label>Guide text · Markdown<textarea {...field('body')} rows={15} maxLength={15000}/></label>
+    <details><summary>Generate a draft for review</summary>
+      <p className="quiet">Uses the package details and search phrase. Provider charges may apply.</p>
+      {!connections.OpenAI&&!connections.Gemini&&<p>Set an API key and model in the hosting environment to enable drafting.</p>}
+      {['OpenAI','Gemini'].filter(name=>connections[name]).map(provider=><button key={provider} type="button" className="btn outline" disabled={generating||busy} onClick={async ()=>{
+        setGenerating(true);setProblem('');setSuggestion('');
+        try{
+          const result=await api('/growth/draft',{provider,keyword:guide.keyword,packageId:guide.packageId});
+          setSuggestion(result.text);
+        }catch(error){setProblem(error.message);}
+        finally{setGenerating(false);}
+      }}>{generating?'Drafting…':'Draft with '+provider}</button>)}
+      {suggestion&&<><textarea readOnly rows={10} aria-label="Suggested guide" value={suggestion}/><button type="button" className="btn outline" onClick={()=>{setGuide({...guide,body:suggestion});setSuggestion('');}}>Replace editor text</button></>}
+    </details>
+    {problem&&<p role="alert" className="error">{problem}</p>}
     <p className="quiet">Use ## for headings. Current pricing, the checkout link and related guides appear automatically.</p>
     <strong>Editorial checks · {checks.length-tips.length} of {checks.length}</strong>
     {!!tips.length&&<ul className="package-scope">{tips.map(([,tip])=><li key={tip}>{tip}</li>)}</ul>}
+    {!initial.published&&<label>Publish later (local time)<input type="datetime-local" value={date} onChange={event=>setDate(event.target.value)}/></label>}
     <div className="order-actions">
       <button className="btn primary" value="publish" disabled={busy}>{initial.published?'Publish changes':'Publish guide'}</button>
       <button className="btn outline" value="draft" disabled={busy}>{initial.published?'Unpublish and save draft':'Save draft'}</button>
+      {!initial.published&&<button className="btn outline" value="schedule" disabled={busy||!date}>Schedule</button>}
     </div>
   </form>;
 }
 
-export default function Search({data,save,busy}){
+export default function Search({data,save,busy,api}){
   const [selection,setSelection]=useState(data.guides[0]?.slug);
   const [topic,setTopic]=useState('');
   const selected=data.guides.find(item=>item.slug===selection);
@@ -98,7 +135,7 @@ export default function Search({data,save,busy}){
         const rows=data.sales.filter(row=>row.slug===item.slug);
         return <div key={item.slug}>
           <button className={'package-row '+(selection===item.slug?'selected':'')} onClick={()=>{setSelection(item.slug);setTopic('');}}>
-            <strong>{item.title}</strong><span>{item.published?'Published':'Draft'} · {item.keyword}</span>
+            <strong>{item.title}</strong><span>{item.published?'Published':item.publishAt?'Scheduled '+new Date(item.publishAt).toLocaleString():'Draft'} · {item.keyword}</span>
             {!rows.length&&<span>0 orders</span>}
             {rows.map(row=><span key={row.currency}>{row.orders} orders · {row.paid} paid · {money(row.revenue,row.currency)}</span>)}
           </button>
@@ -106,7 +143,7 @@ export default function Search({data,save,busy}){
         </div>;
       })}
     </section>
-    {initial&&<Editor key={initial.slug+'-'+initial.revision} initial={initial} packages={data.packages} busy={busy} save={async (...args)=>{
+    {initial&&<Editor key={initial.slug+'-'+initial.revision} initial={initial} api={api} connections={data.growth.connections} packages={data.packages} busy={busy} save={async (...args)=>{
       const result=await save(...args);
       if(result){setSelection(result.slug);setTopic('');}
     }}/>}

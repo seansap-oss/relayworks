@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { currencies, money, packageLink } from '../../lib/catalog.mjs';
 import ShareLink from '../share-link.js';
 import Search from './search.js';
+import Growth from './growth.js';
 
 const status={pending:'Awaiting payment',paid:'Payment received',quote:'Quote requested',offered:'Ready to share',withdrawn:'Withdrawn','checkout-error':'Checkout error'};
 const methods={bank:'Bank transfer',upi:'UPI direct transfer',demo:'Demo payment',razorpay:'Razorpay',stripe:'Stripe',quote:'Quote'};
@@ -282,8 +283,9 @@ export default function Admin(){
       <label>Admin password<input name="password" type="password" autoComplete="current-password" required/></label><button className="btn primary" disabled={busy}>Sign in</button>
     </form>}
     {data&&<>
-      <div className="filters">{[['cat','Packages'],['search','Search & guides'],['invoice','Payment requests'],['pay','Payment settings'],['tax','GST & receipts'],['orders','Orders & quotes']].map(([value,title])=><button className="filter" aria-pressed={panel===value} key={value} onClick={()=>{setPanel(value);setFeedback(null);if(value==='invoice'&&panel!==value)setInvoiceDraft(null);}}>{title}</button>)}</div>
-      {panel==='search'&&<Search data={data} save={save} busy={busy}/>}
+      <div className="filters">{[['cat','Packages'],['search','Search & guides'],['growth','Growth'],['invoice','Payment requests'],['pay','Payment settings'],['tax','GST & receipts'],['orders','Orders & quotes']].map(([value,title])=><button className="filter" aria-pressed={panel===value} key={value} onClick={()=>{setPanel(value);setFeedback(null);if(value==='invoice'&&panel!==value)setInvoiceDraft(null);}}>{title}</button>)}</div>
+      {panel==='search'&&<Search data={data} api={api} save={save} busy={busy}/>}
+      {panel==='growth'&&<Growth data={data} save={save} busy={busy}/>}
       {panel==='invoice'&&<InvoiceForm key={invoiceDraft?.id||invoice?.id||'new'} packages={data.packages.filter(pack=>pack.active)} save={save} busy={busy} result={invoiceDraft?null:invoice} methods={data.methods} initial={invoiceDraft}/>}
       {panel==='cat'&&<form className="form admin-card" onSubmit={event=>{
         event.preventDefault();

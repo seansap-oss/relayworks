@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { projects, growthAction, growthConfig } from '../../../lib/growth.mjs';
 import { guides, publishedGuides, guideSales, saveGuide } from '../../../lib/guides.mjs';
 import { randomUUID } from 'node:crypto';
 import { currencies, starter } from '../../../lib/catalog.mjs';
@@ -88,7 +89,7 @@ export async function GET(req,{params}) {
       const shareable=row.status==='offered'||order.invoiceItems&&['pending','paid'].includes(row.status);
       return {...publicOrder(row),...order,quoteUrl:shareable&&key&&hash(key)===offerHash?quoteUrl(key):undefined};
     });
-    return json({guides:await guides(),sales:await guideSales(),packages:await packages(),bank:await bank(),upi:await setting('upi'),tax:await setting('tax'),receipt:await setting('receipt'),storefront:await setting('storefront'),orders,methods:await enabled(),demo:demo(),emailReady:emailReady()});
+    return json({growth:{...growthConfig(),projects:await projects()},guides:await guides(),sales:await guideSales(),packages:await packages(),bank:await bank(),upi:await setting('upi'),tax:await setting('tax'),receipt:await setting('receipt'),storefront:await setting('storefront'),orders,methods:await enabled(),demo:demo(),emailReady:emailReady()});
   }
   return error('Page not found.',404);
 }
@@ -361,6 +362,11 @@ export async function POST(req,{params}) {
   if(path==='order/accept')return acceptQuote(req,body);
   if(!path.startsWith('admin/')) return error('Page not found.',404);
   if(!admin(req)) return error('Sign in to continue.',401);
+  if(path.startsWith('admin/growth/')){
+    if(await limited('growth:'+client(req),40,600))return error('Try again later.',429);
+    try{return await growthAction(path.split('/')[2],body);}
+    catch{return error('Request failed. Check the service credentials and account limits, then retry.',502);}
+  }
   if(path==='admin/guide'){
     const result=await saveGuide(body);
     if(!result)return error('Complete all guide fields and select an active package before publishing.');

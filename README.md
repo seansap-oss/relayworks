@@ -12,6 +12,14 @@ Admin → Search & guides lets you draft, edit, publish and unpublish native Mar
 
 Set `APP_URL` to the public site origin. In Polar Rank, select Website → Next.js blog and enter the public URL ending in `/blog`. Set `POLARRANK_READ_TOKEN` in the server environment and redeploy. The reader fetches published articles server-side and caches them for 30 minutes. For immediate refresh, set a random `POLARRANK_REVALIDATE_SECRET` on the server and use the same secret for Polar Rank’s webhook at `/api/revalidate`. Test the connection, then check the first published article and `/sitemap.xml`. Native guides work independently of this integration.
 
+### Growth integrations
+
+Admin → Growth creates private reports. Anyone with a report link can read its answers. Replace the link to revoke access. Enter answers manually or set an API key and model pair in the server environment for OpenAI or Gemini. OpenAI visibility checks enable the web search tool. The dashboard counts literal, case-insensitive brand mentions in sampled answers and groups the latest 365 entries by UTC month. Optional Stripe subscription links must point to an existing recurring Stripe Payment Link. Stripe handles billing and subscription management.
+
+For Search Console, enable the API, grant the service account read access to your property, set GSC_SERVICE_ACCOUNT to the complete JSON credential and GSC_SITE_URL to the exact property identifier. In Search & guides, import queries or paste a spreadsheet. Draft generation sends the selected package and search phrase to the chosen provider. Review and save the text before scheduling. Publication uses the server clock on page requests.
+
+For optional weekly API checks set a private random CRON_SECRET, then enable a provider per report. Vercel calls /api/weekly on Mondays at 04:00 UTC. On another host, schedule an authenticated GET with the same bearer secret. Provider calls can incur charges. The integrations are disabled in demo mode.
+
 ### Development setup
 
 1. Install Node.js 24 and run `npm ci` in this folder.
