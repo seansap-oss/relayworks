@@ -24,7 +24,7 @@ export default function Ads({data,api}){
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState('');
   const [dirty,setDirty]=useState(false);
-  const providers=['Grok','Gemini','OpenAI'].filter(name=>data.growth.connections[name]);
+  const providers=['Groq','Gemini','Grok','OpenAI'].filter(name=>data.growth.connections[name]);
   const item=available.find(pack=>pack.id===form?.packageId);
   useEffect(()=>{
     api('/growth/campaigns',{}).then(result=>setList(result.items)).catch(error=>setMessage(error.message));
@@ -75,7 +75,7 @@ export default function Ads({data,api}){
         {currencies.filter(code=>item.prices[code]||item.term==='quote').map(code=><option key={code} value={code}>{item.prices[code]?money(item.prices[code],code):code+' · Quote'}</option>)}
       </select></label>}
       <label>Audience<input required value={form.audience} maxLength={160} disabled={busy} onChange={event=>update({audience:event.target.value})}/></label>
-      <p className="quiet">{providers.length?'AI replaces the copy below using your service and audience. API charges may apply.':'Starter copy is editable. Connect Gemini, Grok or OpenAI under AI & API settings to generate variations.'}</p>
+      <p className="quiet">{providers.length?'AI replaces the copy below using your service and audience. API charges may apply.':'Starter copy is editable. Connect Groq, Gemini, Grok or OpenAI under AI & API settings to generate variations.'}</p>
       <div className="order-actions">{providers.map(provider=><button type="button" className="btn outline" disabled={busy||!item} key={provider} onClick={()=>request(provider)}>Draft with {provider}</button>)}</div>
       {fields.map(([key,label,max])=><label key={key}>{label} · {form[key].length}/{max}
         <textarea required disabled={busy} rows={key==='social'?5:2} value={form[key]} maxLength={max} onChange={event=>update({[key]:event.target.value})}/>

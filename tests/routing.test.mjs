@@ -32,6 +32,10 @@ test('Grok first, Gemini fallback with separate atomic limits and order credits'
     return Response.json(grok?{output:[{content:[{type:'output_text',text:'draft'}]}]}:
       {candidates:[{content:{parts:[{text:'fallback'}]}}]});
   });
+  process.env.XAI_API_KEY='gsk_fixture';
+  assert.match(await checkGrok(),/Groq key/);
+  assert.equal(globalThis.fetch.mock.callCount(),0);
+  process.env.XAI_API_KEY='mock-grok';
   assert.equal(await checkGrok(),null);
   modelStatus=403;
   const problem=await checkGrok();
@@ -58,4 +62,42 @@ test('Grok first, Gemini fallback with separate atomic limits and order credits'
   await assert.rejects(answer('Grok','observation',true),/429/);
   await cap(0,0);
   await assert.rejects(answer('Grok','draft'),BudgetError);
+});
+
+test('misplaced Groq credential routes only to Groq and respects the Gemini cap',async t=>{
+  delete process.env.TURSO_DATABASE_URL;
+  process.env.RELAYWORKS_DB=join(mkdtempSync(join(tmpdir(),'rw-groq-')),'test.sqlite');
+  process.env.DEMO_MODE='0';
+  process.env.GEMINI_API_KEY='mock-gemini';
+  const {models,aiSettings}=await import('../lib/budget.mjs');
+  process.env.GEMINI_MODEL=models.Gemini;
+  const {saveSetting,run}=await import('../lib/db.mjs');
+  await run("UPDATE ai_usage SET month='2000-01'");
+  const {withCredentials,integrationStatus,credentials}=await import('../lib/integrations.mjs');
+  const {answer,checkGroq,checkGrok}=await import('../lib/providers.mjs');
+  process.env.XAI_API_KEY='gsk_testonly';
+  delete process.env.GROQ_API_KEY;
+  await saveSetting('ai',aiSettings({caps:{Groq:20,Gemini:500}}));
+  const urls=[];
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    urls.push(url);
+    if(url.startsWith('https://api.groq.com/')){
+      assert.equal(options.headers.Authorization,'Bearer gsk_testonly');
+      if(url.endsWith('/models'))return Response.json({data:[{id:models.Groq}]});
+      assert.equal(JSON.parse(options.body).model,models.Groq);
+      return Response.json({choices:[{message:{content:'draft'}}]});
+    }
+    assert.ok(url.startsWith('https://generativelanguage.googleapis.com/'));
+    assert.equal(options.headers.Authorization,undefined);
+    return Response.json({candidates:[{content:{parts:[{text:'backup'}]}}]});
+  });
+  await withCredentials(async()=>{
+    assert.equal(credentials().XAI_API_KEY,undefined);
+    assert.equal(integrationStatus().groups.Groq.legacy,true);
+    assert.match(await checkGrok(),/Save a Grok/);
+    assert.equal(await checkGroq(),null);
+    assert.equal((await answer('Groq','first')).text,'draft');
+    assert.equal((await answer('Groq','next')).text,'backup');
+    assert.equal(urls.length,3);
+  });
 });
