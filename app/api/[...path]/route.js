@@ -1,4 +1,4 @@
-import {answer,connections} from '../../../lib/providers.mjs';
+import {answer,connections,checkGemini} from '../../../lib/providers.mjs';
 import {BudgetError,limits,drafts,models} from '../../../lib/budget.mjs';
 import { NextResponse } from 'next/server';
 import { withCredentials, integrationStatus, updateIntegration } from '../../../lib/integrations.mjs';
@@ -395,9 +395,15 @@ async function writeRequest(req,{params}) {
   if(path==='order/accept')return acceptQuote(req,body);
   if(!path.startsWith('admin/')) return error('Page not found.',404);
   if(!admin(req)) return error('Sign in to continue.',401);
+  if(path==='admin/gemini-check'){
+    if(await limited('gemini-check:'+client(req),5,300))return error('Please try again later.',429);
+    if(demo())return error('Demo mode is enabled. Live Gemini checks are paused.');
+    const problem=await checkGemini();
+    return problem?error(problem,422):json({ok:true});
+  }
   if(path==='admin/ai'){
     if(await limited('integration:'+client(req),15,900))return error('Please try again later.',429);
-    if(!validPassword(body.password))return error('Enter the current admin password.',403);
+    if(!validPassword(body.password))return error('Password did not match. Enter the same password you use to sign in to RelayWorks admin.',403);
     const {monthly,provider}=body;
     if(!Number.isInteger(monthly)||monthly<0||monthly>100000||!Object.hasOwn(models,provider))return error('Choose a provider and a monthly limit of US$0–1,000.');
     await saveSetting('ai',{monthly,provider});
@@ -409,7 +415,7 @@ async function writeRequest(req,{params}) {
       body.fields={...body.fields,[body.group.toUpperCase()+'_MODEL']:models[body.group]};
     }
     if(await limited('integration:'+client(req),15,900))return error('Please try again later.',429);
-    if(!validPassword(body.password))return error('Enter the current admin password.',403);
+    if(!validPassword(body.password))return error('Password did not match. Enter the same password you use to sign in to RelayWorks admin.',403);
     return updateIntegration(body);
   }
   if(path.startsWith('admin/growth/')){
@@ -449,7 +455,7 @@ async function writeRequest(req,{params}) {
   }
   if(path==='admin/bank') {
     if(await limited('bank:'+client(req),8,900)) return error('Please try again later.',429);
-    if(!validPassword(body.password)) return error('Enter the current admin password.',403);
+    if(!validPassword(body.password)) return error('Password did not match. Enter the same password you use to sign in to RelayWorks admin.',403);
     const account={name:str(body.name),payid:str(body.payid),bsb:str(body.bsb).replace(/[- ]/g,''),number:str(body.number)};
     if((account.payid||account.bsb||account.number)&&!account.name) return error('Enter the registered payee name.');
     if((account.bsb||account.number)&&(!/^\d{6}$/.test(account.bsb)||!/^\d{5,10}$/.test(account.number))) return error('Enter a six-digit BSB and a valid account number.');
@@ -465,7 +471,7 @@ async function writeRequest(req,{params}) {
   }
   if(path==='admin/upi'||path==='admin/tax') {
     if(await limited('settings:'+client(req),15,900)) return error('Please try again later.',429);
-    if(!validPassword(body.password)) return error('Enter the current admin password.',403);
+    if(!validPassword(body.password)) return error('Password did not match. Enter the same password you use to sign in to RelayWorks admin.',403);
     try {
       if(path==='admin/tax') {
         await saveSetting('tax',taxSettings(body,str));

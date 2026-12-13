@@ -1,4 +1,5 @@
 'use client';
+import SecretField from './secret-field.js';
 import { useState } from 'react';
 
 const setup={
@@ -22,7 +23,10 @@ const names={
   POLARRANK_READ_TOKEN:'Reader token',POLARRANK_REVALIDATE_SECRET:'Revalidation secret (optional)'
 };
 
-export default function Connections({data,save,busy}){
+export default function Connections({data,save,busy,feedback}){
+  const [lastAction,setLastAction]=useState('');
+  const resultFor=action=>lastAction===action&&feedback&&
+    <p role="status" className={feedback.error?'error':'notice'}>{feedback.text}</p>;
   const [group,select]=useState(data.ai.provider);
   const {groups,enabled}=data.integrations;
   const {fields,revision,locked}=groups[group];
@@ -33,6 +37,7 @@ export default function Connections({data,save,busy}){
       e.preventDefault();
       const form=e.currentTarget;
       const {password,provider,monthly}=Object.fromEntries(new FormData(form));
+      setLastAction('limits');
       if(await save('/ai',{password,provider,monthly:Math.round(Number(monthly)*100)},'AI limits updated.'))form.reset();
     }}>
       <h2>AI spending · {ai.period} UTC</h2>
@@ -42,13 +47,15 @@ export default function Connections({data,save,busy}){
       <div className="two"><label>Customer ad provider<select name="provider" defaultValue={ai.provider}>{['Gemini','Grok','OpenAI'].map(p=><option key={p}>{p}</option>)}</select></label>
         <label>Site limit per month (USD)<input type="number" min="0" max="1000" step="0.01" name="monthly" defaultValue={ai.monthly/100} required/></label></div>
       <p className="quiet">Zero pauses all AI. Each customer ad attempt reserves US$0.10, staff and scheduled requests US$0.20, and web research US$0.50. Failed calls keep their reserve. These are conservative allowances, not billed costs. Set provider limits too. Edit each package to include ads.</p>
-      <label>Confirm admin password<input type="password" autoComplete="current-password" required name="password"/></label>
+      <SecretField/>
+      <p className="quiet">Use the password you use to sign in to RelayWorks admin.</p>
+      {resultFor('limits')}
       <button className="btn primary" disabled={busy}>Save AI limits</button>
     </form>
     <div className="admin-grid">
     <section className="admin-card stack">
       <h2>API keys &amp; integrations</h2>
-      {Object.keys(setup).map(name=><button key={name} className={'package-row '+(name===group?'selected':'')} onClick={()=>select(name)}>
+      {Object.keys(setup).map(name=><button key={name} className={'package-row '+(name===group?'selected':'')} onClick={()=>{select(name);setLastAction('');}}>
         <strong>{name==='Google'?'Google Search Console':name}</strong>
         <span>{groups[name].locked?'Key unavailable':groups[name].fields.every(field=>field.set||field.name==='POLARRANK_REVALIDATE_SECRET')?'Settings saved':'Setup needed'}</span>
       </button>)}
@@ -60,6 +67,7 @@ export default function Connections({data,save,busy}){
       const disable=event.nativeEvent.submitter?.value==='disable';
       if(disable&&!window.confirm('Disable '+group+' and remove the saved credentials?'))return;
       const {password,...values}=Object.fromEntries(new FormData(form));
+      setLastAction(group);
       const result=await save('/integration',{password,fields:values,group,revision,disable},group+(disable?' disabled.':' settings saved.'));
       if(result)form.reset();
     }}>
@@ -70,16 +78,29 @@ export default function Connections({data,save,busy}){
       {group==='Google'&&<a href="https://search.google.com/search-console" target="_blank" rel="noreferrer">Open Search Console ↗</a>}
       {(!enabled||locked)&&<p className="error">Set or restore INTEGRATION_ENCRYPTION_KEY on your host to manage connections.</p>}
       <p className="quiet">Leave saved fields blank to keep them. Credentials are encrypted on the server.</p>
-      {fields.filter(field=>!field.name.endsWith('_MODEL')).map(({name,set})=><label key={name}>{names[name]}
-        {name==='GSC_SERVICE_ACCOUNT'?<textarea rows={5} name={name} spellCheck={false} placeholder={set?'Saved':'Paste the JSON key here'}/>:
-          <input name={name} type={name==='RECEIPT_FROM'?'email':name.endsWith('_MODEL')||name==='GSC_SITE_URL'?'text':'password'}
-            autoComplete="off" placeholder={set?'Saved':name==='GSC_SITE_URL'?'sc-domain:example.com':name}/>}
-      </label>)}
-      <label>Confirm admin password<input type="password" name="password" autoComplete="current-password" required/></label>
+      {fields.filter(field=>!field.name.endsWith('_MODEL')).map(({name,set})=>{
+        const placeholder=set?'Saved':name==='GSC_SITE_URL'?'sc-domain:example.com':name;
+        if(name==='GSC_SERVICE_ACCOUNT')return <label key={name}>{names[name]}
+          <textarea rows={5} name={name} spellCheck={false} placeholder={set?'Saved':'Paste the JSON key here'}/></label>;
+        if(name==='RECEIPT_FROM'||name==='GSC_SITE_URL')return <label key={name}>{names[name]}
+          <input name={name} type={name==='RECEIPT_FROM'?'email':'text'} autoComplete="off" placeholder={placeholder}/></label>;
+        return <SecretField key={name} name={name} label={names[name]} placeholder={placeholder}/>;
+      })}
+      <SecretField/>
+      <p className="quiet">Enter your RelayWorks admin sign-in password to save changes. Show only reveals what you type here. Saved keys stay private.</p>
+      {resultFor(group)}
       <div className="order-actions">
         <button className="btn primary" disabled={busy||!enabled||locked}>Save connection</button>
         {fields.some(field=>field.set)&&<button className="btn outline" value="disable" disabled={busy||!enabled||locked}>Disable connection</button>}
       </div>
+      {group==='Gemini'&&<>
+        <p className="quiet">Check the saved key and model with Google without generating content. Unsaved changes are ignored.</p>
+        <button type="button" className="btn outline" disabled={busy||locked||!fields.every(f=>f.set)}
+          onClick={()=>{
+            setLastAction(group);
+            save('/gemini-check',{},'Google accepted the saved Gemini key and returned the configured model. No content generated.');
+          }}>Check saved Gemini key</button>
+      </>}
     </form>
   </div></div>;
 }

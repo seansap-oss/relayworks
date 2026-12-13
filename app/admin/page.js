@@ -1,4 +1,5 @@
 'use client';
+import SecretField from './secret-field.js';
 import { useEffect, useState } from 'react';
 import { currencies, money, packageLink } from '../../lib/catalog.mjs';
 import ShareLink from '../share-link.js';
@@ -81,7 +82,7 @@ function BankForm({info,save,busy}){
       <label>BSB<input name="bsb" inputMode="numeric" defaultValue={info.bsb} placeholder="000-000" maxLength={7}/></label>
       <label>Account number<input name="number" inputMode="numeric" defaultValue={info.number} maxLength={10}/></label>
     </div>
-    <label>Confirm admin password<input name="password" required type="password" autoComplete="current-password"/></label>
+    <SecretField/>
     <button className="btn primary" disabled={busy}>Save bank settings</button>
   </form>;
 }
@@ -111,7 +112,7 @@ function UpiForm({info,save,busy}){
     }}/></label>
     {problem&&<p className="error" role="alert">{problem}</p>}
     {info.qr&&<div className="upi-preview"><img src={info.qr} width="84" height="84" alt="Verified merchant QR"/><label className="checkbox"><input type="checkbox" name="clearQr"/> Remove stored QR</label></div>}
-    <label>Confirm admin password<input name="password" required type="password" autoComplete="current-password"/></label>
+    <SecretField/>
     <button className="btn primary" disabled={busy||loading}>Save UPI settings</button>
   </form>;
 }
@@ -133,7 +134,7 @@ function TaxForm({info,save,busy}){
       <div className="two"><label>Legal supplier name<input name="inName" defaultValue={info.india?.name} maxLength={120}/></label><label>Supplier GSTIN<input name="gstin" defaultValue={info.india?.id} maxLength={15}/></label></div>
       <label>Supplier address<input name="inAddress" defaultValue={info.india?.address} maxLength={220}/></label>
     </fieldset>
-    <label>Confirm admin password<input name="password" required type="password" autoComplete="current-password"/></label>
+    <SecretField/>
     <button className="btn primary" disabled={busy}>Save GST profiles</button>
   </form>;
 }
@@ -291,11 +292,11 @@ export default function Admin(){
     {feedback&&<p className={feedback.error?'error admin-message':'notice admin-message'} role="status">{feedback.text}</p>}
     {data===undefined&&<p className="quiet">Loading…</p>}
     {data===null&&<form className="form admin-card login" onSubmit={event=>{event.preventDefault();save('/login',Object.fromEntries(new FormData(event.currentTarget)),'Signed in.');}}>
-      <label>Admin password<input name="password" type="password" autoComplete="current-password" required/></label><button className="btn primary" disabled={busy}>Sign in</button>
+      <SecretField label="Admin password"/><button className="btn primary" disabled={busy}>Sign in</button>
     </form>}
     {data&&<>
       <div className="filters">{[['cat','Packages'],['connections','AI & API settings'],['search','Search & guides'],['growth','Growth'],['ads','Ad studio'],['invoice','Payment requests'],['pay','Payment settings'],['tax','GST & receipts'],['orders','Orders & quotes']].map(([value,title])=><button className="filter" aria-pressed={panel===value} key={value} onClick={()=>{setPanel(value);setFeedback(null);if(value==='invoice'&&panel!==value)setInvoiceDraft(null);}}>{title}</button>)}</div>
-      {panel==='connections'&&<Connections data={data} save={save} busy={busy}/>}
+      {panel==='connections'&&<Connections feedback={feedback} data={data} save={save} busy={busy}/>}
       {panel==='ads'&&<Ads data={data} api={api}/>}
       {panel==='search'&&<Search data={data} api={api} save={save} busy={busy}/>}
       {panel==='growth'&&<Growth data={data} save={save} api={api} busy={busy}/>}
