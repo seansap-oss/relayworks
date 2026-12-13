@@ -57,7 +57,7 @@ export default function Connections({data,save,busy,feedback}){
             defaultValue={ai.caps?ai.caps[provider]/100:provider==='Grok'?10:5}/>
           <span className="quiet">USD {((ai.byProvider[provider]||0)/100).toFixed(2)} reserved · {data.growth.connections[provider]?'Configured':'Unavailable'}</span>
         </label>)}</div>
-        <p className="quiet">Customer ads and Grok drafts can use Gemini when Grok is unavailable or out of allowance. Each attempt must fit both site and order limits. Choose Gemini directly for individual drafts. OpenAI is paused in this mode.</p>
+        <p className="quiet">Customer ads and Grok drafts can use Gemini when Grok denies access, is unavailable or runs out of allowance. Each attempt must fit both site and order limits. Choose Gemini directly for individual drafts. OpenAI is paused in this mode.</p>
       </div>:
       <div className="two"><label>Customer ad provider<select name="provider" defaultValue={ai.provider}>{['Gemini','Grok','OpenAI'].map(p=><option key={p}>{p}</option>)}</select></label>
         <label>Site limit per month (USD)<input type="number" min="0" max="1000" step="0.01" name="monthly" defaultValue={ai.monthly/100} required/></label></div>}
