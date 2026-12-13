@@ -45,6 +45,8 @@ test('Grok first, Gemini fallback with separate atomic limits and order credits'
   await assert.rejects(reserve('OpenAI',false),BudgetError);
   await cap(1000,500);
   assert.equal((await answer('Grok','draft')).model,models.Grok);
+  blocked=400;
+  assert.equal((await answer('Grok','rejected draft')).model,models.Gemini);
   blocked=403;
   assert.equal((await answer('Grok','staff draft')).model,models.Gemini);
   blocked=429;
