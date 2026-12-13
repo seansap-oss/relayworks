@@ -1,0 +1,8 @@
+.guides{width:min(740px,90%);margin:4rem auto;overflow-wrap:anywhere}
+.guides h1{font-size:clamp(2rem,5vw,3rem);line-height:1.12;letter-spacing:-.04em;margin:1rem 0 2rem}
+.guides h2,.guides h3{margin:2rem 0 .75rem;line-height:1.25}
+.guides p,.guides li{font-size:1.1rem;line-height:1.75;margin:.8rem 0}
+.guides a{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+.guides img{max-width:100%;height:auto}
+.guides pre,.guides table{display:block;overflow:auto}
+.guides nav{display:flex;gap:2rem;margin-top:2.5rem;border-top:1px solid var(--line);padding-top:1rem}

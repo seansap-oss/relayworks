@@ -4,6 +4,12 @@ A Next.js storefront and password-protected admin. It uses Node 24 and a local S
 
 ## Run locally
 
+### Optional Polar Rank publishing
+
+Set `APP_URL` to the public site origin. In Polar Rank, select Website → Next.js blog and enter the public URL ending in `/blog`. Set `POLARRANK_READ_TOKEN` in the server environment and redeploy. The reader fetches published articles server-side and caches them for 30 minutes. For immediate refresh, set a random `POLARRANK_REVALIDATE_SECRET` on the server and use the same secret for Polar Rank’s webhook at `/api/revalidate`. Test the connection, then check the first published article and `/sitemap.xml`. The storefront hides the blog link while the token is absent.
+
+### Development setup
+
 1. Install Node.js 24 and run `npm ci` in this folder.
 2. Copy `.env.example` to `.env.local`. Keep `DEMO_MODE=1` for design and checkout testing. Set your own `ADMIN_PASSWORD` (16 or more characters) and a separate random `ADMIN_SESSION_SECRET` (32 or more characters). A secret can be generated with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
 3. Run `npm run dev -- --hostname 127.0.0.1` and open <http://127.0.0.1:3000>. Use the precise origin configured in `APP_URL`.
