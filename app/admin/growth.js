@@ -1,7 +1,8 @@
 'use client';
 import ShareLink from '../share-link';
+import Outreach from './outreach';
 
-export default function Growth({data,busy,save}){
+export default function Growth({data,busy,save,api}){
   const {connections,site,scheduler,projects}=data.growth;
   const providers=['OpenAI','Gemini'].filter(name=>connections[name]);
   const checks=[
@@ -55,6 +56,7 @@ export default function Growth({data,busy,save}){
       </form>
       {projects.map(project=><article key={project.id} className="admin-card stack">
         <h3>{project.brand}</h3><p>{project.question}</p>
+        <Outreach project={project} guides={published} api={api} emailEnabled={data.emailReady&&!data.demo} discovery={connections.OpenAI} site={site}/>
         <div className="order-actions">
           <a className="btn outline" href={project.url} target="_blank" rel="noreferrer">View report ↗</a>
           <ShareLink href={project.url} label="Copy private link"/>

@@ -15,6 +15,10 @@ export default async function Dashboard({params,searchParams}){
     <p>{data.question}</p>
     <p className="quiet">Each check samples one API response. A mention counts when the brand name appears in the answer. Results can vary between runs and consumer apps.</p>
     {!months.length&&<p>Waiting for the first visibility check.</p>}
+    {data.placements.length>0&&<section>
+      <h2>Reported placements</h2>
+      {data.placements.map(({source})=><p key={source}><a href={source} rel="noreferrer nofollow" target="_blank">{source}</a></p>)}
+    </section>}
     {months.map(month=>{
       const rows=data.entries.filter(entry=>entry.at.startsWith(month));
       return <section key={month}>
@@ -25,6 +29,9 @@ export default async function Dashboard({params,searchParams}){
         {rows.map(row=><details key={row.at+row.provider}>
           <summary>{row.at.slice(0,10)} · {row.provider} · {row.model}</summary>
           <p style={{whiteSpace:'pre-wrap'}}>{row.text}</p>
+          {!!row.links.length&&<><strong>Links in this answer</strong>
+            <ul>{row.links.map(url=><li key={url}><a href={url} rel="noreferrer nofollow" target="_blank">{url}</a></li>)}</ul>
+          </>}
         </details>)}
       </section>;
     })}

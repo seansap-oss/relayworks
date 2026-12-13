@@ -20,6 +20,12 @@ For Search Console, enable the API, grant the service account read access to you
 
 For optional weekly API checks set a private random CRON_SECRET, then enable a provider per report. Vercel calls /api/weekly on Mondays at 04:00 UTC. On another host, schedule an authenticated GET with the same bearer secret. Provider calls can incur charges. The integrations are disabled in demo mode.
 
+### Publisher outreach
+
+Open Growth → Sources & outreach on a client report. Links from the latest 365 recorded answers are grouped by page. Publisher search uses the configured OpenAI model with web search and keeps its latest citations separate from visibility measurements. You can also add a page manually. Select a resource, prepare the pitch, edit it and save a draft. Review and approve each recipient and message before sending through Resend. With an external mailbox, mark the draft contacted after you send it.
+
+Contacted entries show a follow-up reminder after seven days. Record replies and manually confirm a placement after checking the page. Only the placement URL is added to the client report. Closing an entry removes that placement. Check Resend when delivery is uncertain. Retries use the original message identifier and stop after 23 hours.
+
 ### Development setup
 
 1. Install Node.js 24 and run `npm ci` in this folder.

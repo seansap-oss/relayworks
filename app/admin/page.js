@@ -285,7 +285,7 @@ export default function Admin(){
     {data&&<>
       <div className="filters">{[['cat','Packages'],['search','Search & guides'],['growth','Growth'],['invoice','Payment requests'],['pay','Payment settings'],['tax','GST & receipts'],['orders','Orders & quotes']].map(([value,title])=><button className="filter" aria-pressed={panel===value} key={value} onClick={()=>{setPanel(value);setFeedback(null);if(value==='invoice'&&panel!==value)setInvoiceDraft(null);}}>{title}</button>)}</div>
       {panel==='search'&&<Search data={data} api={api} save={save} busy={busy}/>}
-      {panel==='growth'&&<Growth data={data} save={save} busy={busy}/>}
+      {panel==='growth'&&<Growth data={data} save={save} api={api} busy={busy}/>}
       {panel==='invoice'&&<InvoiceForm key={invoiceDraft?.id||invoice?.id||'new'} packages={data.packages.filter(pack=>pack.active)} save={save} busy={busy} result={invoiceDraft?null:invoice} methods={data.methods} initial={invoiceDraft}/>}
       {panel==='cat'&&<form className="form admin-card" onSubmit={event=>{
         event.preventDefault();
