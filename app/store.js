@@ -6,11 +6,9 @@ import ShareLink from './share-link.js';
 
 const labels={bank:'Australian bank transfer (PayID / BSB)',upi:'UPI ID or QR',stripe:'Card via Stripe',razorpay:'Razorpay India',demo:'Simulated payment',quote:'Request a quote'};
 const status={pending:'Awaiting payment',paid:'Payment received',quote:'Quote requested',offered:'Ready to review','checkout-error':'Checkout unavailable'};
-const launchSteps=[
-  ['Research','Choose what fits','We shortlist providers and explain the costs.'],
-  ['Setup','Configure the essentials','We connect your domain, hosting and tools.'],
-  ['Handover','Launch with confidence','We test the setup and show you how it works.']
-];
+import Image from 'next/image';
+import studio from './studio.png';
+import './store.css';
 async function api(path,body) {
   const response=await fetch('/api/'+path,body===undefined?{cache:'no-store'}:{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
@@ -180,6 +178,7 @@ export default function Store({initial,blogEnabled}) {
   const [currency,setCurrency]=useState(initial.defaultCurrency);
   const currencyChosen=useRef(false);
   const [category,setCategory]=useState('');
+  const [expanded,setExpanded]=useState(false);
   const [subcategory,setSubcategory]=useState('');
   const [panel,setPanel]=useState(null);
   const [domain,setDomain]=useState('');
@@ -247,33 +246,50 @@ export default function Store({initial,blogEnabled}) {
     setPanel(current=>current?.type==='dashboard'?{...current,orders:[...unique.values()]}:current);
   }
   const cart=panel?.type==='cart'?panel.item:null;
-  return <>
-   <header><div className="wrap nav"><Brand/><nav className="navlinks" aria-label="Main navigation"><a href="#services" onClick={()=>{setCategory('');setSubcategory('');}}>Services</a><a href="#domains">Domains</a><a href="#services" onClick={()=>{setCategory(catalog.packages.find(item=>item.id==='frontend')?.category||'');setSubcategory('');}}>Website development</a></nav>
-   <div className="actions"><Currency value={currency} change={value=>{currencyChosen.current=true;setCurrency(value);}}/><button className="btn outline" onClick={dashboard}>Orders</button></div></div></header>
+  const custom=catalog.packages.find(item=>item.id==='custom-it'&&item.term==='quote')||catalog.packages.find(item=>item.term==='quote');
+  const condensed=!category&&!expanded&&shown.length>6;
+  function resetServices(){setCategory('');setSubcategory('');setExpanded(false);}
+  return <><div className="storefront">
+   <header><div className="wrap nav"><Brand/>
+    <nav className="navlinks" aria-label="Main navigation">
+      <a href="#services" onClick={resetServices}>Services</a>
+      <a href="#domains">Domains</a>
+      {blogEnabled&&<a href="/blog">IT guides</a>}
+    </nav>
+    <div className="actions"><Currency value={currency} change={value=>{currencyChosen.current=true;setCurrency(value);}}/><button className="btn outline" onClick={dashboard}>Orders</button></div>
+   </div></header>
    <main>
     {catalog.demo&&<div className="demo-band">Demo mode · Payments and receipt emails are simulated.</div>}
-    <section className="hero"><div className="wrap hero-grid"><div><div className="eyebrow">IT consulting, setup &amp; support</div>
-    <h1>Get the right setup.<br/><span>We’ll get it running.</span></h1><p>Tell us what you need. We’ll recommend the right hosting, domain, software or AV equipment, help you source it, and handle the configuration. You approve the costs before we start.</p>
-    <div className="actions"><a className="btn primary" href="#services">Explore service packages</a><button className="btn outline" onClick={()=>choose(catalog.packages.find(item=>item.id==='av-consult')||catalog.packages.find(item=>item.term==='quote'))}>Discuss your project</button></div></div>
-    <div className="hero-visual"><div className="launch-card" aria-label="How a RelayWorks project runs">
-      <div className="launch-head"><div><span>How we work</span><h2>Your launch plan</h2></div><span className="launch-flow" aria-hidden="true"><i/><i/><i/></span></div>
-      {launchSteps.map(([stage,title,description])=><div className="launch-row" key={stage}><span className={'stage-dot '+stage.toLowerCase()} aria-hidden="true"/><div><strong>{title}</strong><p>{description}</p></div><span className="stage-name">{stage}</span></div>)}
-      <div className="launch-foot"><span>Hosting &amp; domains</span><span>Websites &amp; apps</span><span>IT &amp; AV</span></div>
-    </div></div></div></section>
-    <section className="wrap catalog" id="services"><div className="section-head"><div><h2>Service packages</h2><p>Clear fees for our work, from a single configuration to a full launch. We quote any provider charges separately for approval.</p></div><span className="preview">Prices in {currency}</span></div>
+    <section className="intro wrap">
+      <div>
+        <h1>One team for <br/><em>your business IT.</em></h1>
+        <p>We build custom websites and software, improve your search visibility, and find the right domains and hosting for your budget. We handle setup and ongoing support, too.</p>
+        <div className="actions">
+          <a className="btn primary" href="#services" onClick={resetServices}>Explore services <span aria-hidden="true">↓</span></a>
+          {custom&&<button className="link" onClick={()=>choose(custom)}>Discuss a project ↗</button>}
+        </div>
+      </div>
+      <Image src={studio} alt="Two people reviewing a project on a laptop in a sunlit studio" preload sizes="(max-width: 800px) 95vw, (max-width: 1300px) 50vw, 610px"/>
+    </section>
+    <section className="wrap catalog" id="services">
+    <div className="section-head"><div><h2>Our services</h2><p>Choose a package or request a custom quote. We confirm third-party costs with you before purchase.</p></div></div>
     <div className="filters" aria-label="Service categories">{['',...categories].map(name=><button className="filter" key={name} aria-pressed={name===category} onClick={()=>{setCategory(name);setSubcategory('');}}>{name||'All services'}</button>)}</div>
     {subcategories.length>0&&<div className="filters" aria-label="Subcategories">{['',...subcategories].map(name=><button className="filter" key={name} aria-pressed={name===subcategory} onClick={()=>setSubcategory(name)}>{name||'All subcategories'}</button>)}</div>}
     {!shown.length&&<p className="empty">{loadMessage}</p>}
-    <div className="cards">{shown.map(item=>{
+    <div className={condensed?'cards condensed':'cards'}>{shown.map(item=>{
       const code=packageCurrency(item,currency,catalog.methods);
       const price=item.term==='quote'?null:item.prices[code];
       const link=packageLink(item.id,code);
       return <article key={item.id} className="card"><div className="category-label"><span>{item.subcategory||item.category}</span>{item.tier&&<span className={'tier '+item.tier.toLowerCase()}>{item.tier}</span>}</div><h3>{item.name}</h3><p>{item.description}</p>
         <div className="price">{price?money(price,code):'Custom quote'} {price&&<small>{item.term==='one-time'?'one-time':'/ '+item.term}</small>}</div>
-        <a className={'btn '+(item.id==='hosting'?'primary':'outline')} href={link} onClick={event=>{if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;event.preventDefault();choose(item);}} aria-label={(price?'Buy ':'Request a quote for ')+item.name}>{price?'Buy now':'Request a quote'}<span aria-hidden="true">→</span></a>
-        <ShareLink href={link} label="Copy package link"/>
+        <div className="service-actions">
+          <a className="btn outline" href={link} onClick={event=>{if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;event.preventDefault();choose(item);}} aria-label={(price?'Buy ':'Request a quote for ')+item.name}>{price?'Buy now':'Request a quote'}<span aria-hidden="true">→</span></a>
+          <ShareLink href={link} label="Copy link"/>
+        </div>
       </article>;
-    })}</div></section>
+    })}</div>
+    {!category&&shown.length>6&&<button className="btn outline expand-services" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?'Show fewer packages':'View all '+shown.length+' packages'}</button>}
+    </section>
     <section className="wrap domain" id="domains"><div><h2>Find your domain</h2><p>Share a name. We’ll check availability, recommend a registrar, and help you register, transfer, or connect it.</p></div>
     <div className="form-side"><form onSubmit={event=>{
       event.preventDefault();
@@ -286,6 +302,7 @@ export default function Store({initial,blogEnabled}) {
     {problem&&<p className="error" role="alert">{problem}</p>}</div></section>
    </main>
    <footer className="footer"><div className="wrap foot"><Brand/>{blogEnabled&&<a href="/blog">IT guides</a>}<div className="quiet"><CopyrightShortcut/> RelayWorks</div></div></footer>
+   </div>
    {cart&&<Modal close={closePackage} title={cart.term==='quote'?'Request a quote':'Checkout'}><Cart key={cart.id} item={cart} currency={panel.currency} prices={currencies.filter(code=>cart.prices[code])} options={catalog.methods[panel.currency]||[]} indiaBilling={catalog.indiaBilling} changeCurrency={code=>setPanel({...panel,currency:code})} initialNote={panel.note} initialDomain={panel.domain} available={!catalog.preview} done={(key,order)=>{closePackage();setPanel({type:'order',key,order});}}/></Modal>}
    {panel?.type==='missing-package'&&<Modal close={closePackage} title="Package unavailable"><p>This package is no longer listed. Browse current services below.</p></Modal>}
    {panel?.type==='order'&&<Modal close={()=>setPanel(null)} title={panel.order?.status==='paid'?'Payment receipt':panel.order?.status==='pending'?'Payment':'Order details'}><Order key={panel.key} order={panel.order} accessKey={panel.key} error={panel.error} preferredCurrency={panel.preferredCurrency} refresh={()=>openOrder(panel.key)} accepted={order=>setPanel({...panel,order})}/></Modal>}
