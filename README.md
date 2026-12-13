@@ -2,6 +2,14 @@
 
 A Next.js storefront and password-protected admin. It uses Node 24 and a local SQLite database. The pricing and package copy are starter content for you to edit.
 
+## Provider setup
+
+Open Admin → Connections and select a provider. Use the provider link and webhook URL in that panel. Confirm the admin password when saving or disabling a service. Saved fields are write-only. A saved group takes precedence over the environment for that provider, including when disabled. A saved status indicates that fields are populated. Confirm each integration with its provider before launch.
+
+For a new deployment set INTEGRATION_ENCRYPTION_KEY to 32 random bytes encoded as 64 hexadecimal characters, stored separately from the database. Preserve this key when moving encrypted settings. Vercel sensitive values cannot be read back. When migrating without access to the key, re-enter the credentials in a fresh integrations table after backing up the database. CRON_SECRET stays on the server for the scheduler.
+
+Under Ad studio, choose a package and audience. Edit the starter copy or use a connected AI model. Save to create a tracked checkout URL. Download the search and social copy for review in your advertising platform. Campaign revenue counts confirmed orders that include the campaign ID at checkout. Ad spend and impressions are managed by the ad platform.
+
 ## Run locally
 
 ### RelayWorks guides
@@ -14,7 +22,9 @@ Set `APP_URL` to the public site origin. In Polar Rank, select Website → Next.
 
 ### Growth integrations
 
-Admin → Growth creates private reports. Anyone with a report link can read its answers. Replace the link to revoke access. Enter answers manually or set an API key and model pair in the server environment for OpenAI or Gemini. OpenAI visibility checks enable the web search tool. The dashboard counts literal, case-insensitive brand mentions in sampled answers and groups the latest 365 entries by UTC month. Optional Stripe subscription links must point to an existing recurring Stripe Payment Link. Stripe handles billing and subscription management.
+Admin → Growth creates private reports. Anyone with a report link can read its answers. Replace the link to revoke access. Enter answers manually or connect OpenAI or Gemini under Connections. OpenAI visibility checks enable the web search tool. The dashboard counts literal, case-insensitive brand mentions in sampled answers and groups the latest 365 entries by UTC month. Use an existing recurring Stripe Payment Link or create a monthly price and link on a client report. Stripe manages recurring billing, cancellations and subscription receipts separately from storefront orders.
+
+Growth compares two 28-day Search Console periods ending three days ago. The optional weekly draft setting prepares one guide per run for an active service without an existing guide. Review drafts under Search & guides before publishing. Weekly checks and drafts are off until enabled.
 
 For Search Console, enable the API, grant the service account read access to your property, set GSC_SERVICE_ACCOUNT to the complete JSON credential and GSC_SITE_URL to the exact property identifier. In Search & guides, import queries or paste a spreadsheet. Draft generation sends the selected package and search phrase to the chosen provider. Review and save the text before scheduling. Publication uses the server clock on page requests.
 

@@ -4,6 +4,8 @@ import { currencies, money, packageLink } from '../../lib/catalog.mjs';
 import ShareLink from '../share-link.js';
 import Search from './search.js';
 import Growth from './growth.js';
+import Connections from './connections.js';
+import Ads from './ads.js';
 
 const status={pending:'Awaiting payment',paid:'Payment received',quote:'Quote requested',offered:'Ready to share',withdrawn:'Withdrawn','checkout-error':'Checkout error'};
 const methods={bank:'Bank transfer',upi:'UPI direct transfer',demo:'Demo payment',razorpay:'Razorpay',stripe:'Stripe',quote:'Quote'};
@@ -283,7 +285,9 @@ export default function Admin(){
       <label>Admin password<input name="password" type="password" autoComplete="current-password" required/></label><button className="btn primary" disabled={busy}>Sign in</button>
     </form>}
     {data&&<>
-      <div className="filters">{[['cat','Packages'],['search','Search & guides'],['growth','Growth'],['invoice','Payment requests'],['pay','Payment settings'],['tax','GST & receipts'],['orders','Orders & quotes']].map(([value,title])=><button className="filter" aria-pressed={panel===value} key={value} onClick={()=>{setPanel(value);setFeedback(null);if(value==='invoice'&&panel!==value)setInvoiceDraft(null);}}>{title}</button>)}</div>
+      <div className="filters">{[['cat','Packages'],['search','Search & guides'],['growth','Growth'],['ads','Ad studio'],['connections','Connections'],['invoice','Payment requests'],['pay','Payment settings'],['tax','GST & receipts'],['orders','Orders & quotes']].map(([value,title])=><button className="filter" aria-pressed={panel===value} key={value} onClick={()=>{setPanel(value);setFeedback(null);if(value==='invoice'&&panel!==value)setInvoiceDraft(null);}}>{title}</button>)}</div>
+      {panel==='connections'&&<Connections data={data} save={save} busy={busy}/>}
+      {panel==='ads'&&<Ads data={data} api={api}/>}
       {panel==='search'&&<Search data={data} api={api} save={save} busy={busy}/>}
       {panel==='growth'&&<Growth data={data} save={save} api={api} busy={busy}/>}
       {panel==='invoice'&&<InvoiceForm key={invoiceDraft?.id||invoice?.id||'new'} packages={data.packages.filter(pack=>pack.active)} save={save} busy={busy} result={invoiceDraft?null:invoice} methods={data.methods} initial={invoiceDraft}/>}
@@ -294,7 +298,7 @@ export default function Admin(){
       {panel==='cat'&&<div className="admin-grid"><section className="admin-card stack"><h2>Service menu</h2><button className="btn primary" onClick={()=>setEditing('new')}>Add package</button>
         {data.packages.map(item=><button key={item.id} className={'package-row '+(editing===item.id?'selected':'')} onClick={()=>setEditing(item.id)}><strong>{item.name}</strong><span>{item.category}{item.subcategory?' / '+item.subcategory:''}{item.active?'':' · Hidden'}</span></button>)}
       </section><PackageForm key={editing+JSON.stringify(data.packages.find(item=>item.id===editing))} item={data.packages.find(item=>item.id===editing)||empty} categories={[...new Set(data.packages.map(item=>item.category))]} save={save} busy={busy}/></div>}
-      {panel==='pay'&&<div className="admin-grid"><div className="admin-card stack"><h2>Enabled methods</h2>{currencies.map(currency=><div key={currency} className="order"><strong>{currency}</strong><span>{data.methods[currency].map(method=>methods[method]).join(', ')||'Unavailable'}</span></div>)}<p className="notice">{data.demo?'Receipt email is simulated in demo mode.':data.emailReady?'Receipt email settings are present. Verify delivery with a controlled test.':'Set RESEND_API_KEY and RECEIPT_FROM for automatic receipt emails. Customers can download their PDF after you confirm the transfer.'}</p></div><div className="stack"><BankForm key={JSON.stringify(data.bank)} info={data.bank} save={save} busy={busy}/><UpiForm key={data.upi.id+Boolean(data.upi.qr)} info={data.upi} save={save} busy={busy}/></div></div>}
+      {panel==='pay'&&<div className="admin-grid"><div className="admin-card stack"><h2>Enabled methods</h2>{currencies.map(currency=><div key={currency} className="order"><strong>{currency}</strong><span>{data.methods[currency].map(method=>methods[method]).join(', ')||'Unavailable'}</span></div>)}<p className="notice">{data.demo?'Receipt email is simulated in demo mode.':data.emailReady?'Receipt email settings are present. Verify delivery with a controlled test.':'Connect Resend under Connections for automatic receipt emails. Customers can download their PDF after you confirm the transfer.'}</p></div><div className="stack"><BankForm key={JSON.stringify(data.bank)} info={data.bank} save={save} busy={busy}/><UpiForm key={data.upi.id+Boolean(data.upi.qr)} info={data.upi} save={save} busy={busy}/></div></div>}
       {panel==='tax'&&<div className="admin-grid"><TaxForm key={JSON.stringify(data.tax)} info={data.tax} save={save} busy={busy}/><ReceiptTemplate key={JSON.stringify(data.receipt)} info={data.receipt} save={save} busy={busy}/></div>}
       {panel==='orders'&&<Fulfilment orders={data.orders} save={save} busy={busy} editInvoice={order=>{setInvoiceDraft(order);setInvoice(null);setFeedback(null);setPanel('invoice');}}/>}
     </>}

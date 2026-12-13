@@ -1,9 +1,10 @@
 import { revalidateTag } from 'next/cache';
+import { integrationValue } from '../../../lib/integrations.mjs';
 import { same } from '../../../lib/security.mjs';
 import { validSlug } from '../../../lib/polarrank.mjs';
 
 export async function POST(request){
-  const secret=process.env.POLARRANK_REVALIDATE_SECRET;
+  const secret=await integrationValue('POLARRANK_REVALIDATE_SECRET');
   if(!secret||!same(request.headers.get('authorization'),'Bearer '+secret)){
     return new Response(null,{status:401});
   }

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { withCredentials, integrationStatus, updateIntegration } from '../../../lib/integrations.mjs';
 import { projects, growthAction, growthConfig } from '../../../lib/growth.mjs';
 import { guides, publishedGuides, guideSales, saveGuide } from '../../../lib/guides.mjs';
 import { randomUUID } from 'node:crypto';
@@ -45,7 +46,10 @@ async function offerOptions(data){
   })));
   return {choices};
 }
-export async function GET(req,{params}) {
+export async function GET(req,context){
+  return withCredentials(()=>readRequest(req,context));
+}
+async function readRequest(req,{params}) {
   const path=(await params).path.join('/');
   if(!storageAvailable()){
     if(path==='catalog')return json({packages:starter,methods:{},defaultCurrency:'INR',preview:true,demo:false});
@@ -89,7 +93,7 @@ export async function GET(req,{params}) {
       const shareable=row.status==='offered'||order.invoiceItems&&['pending','paid'].includes(row.status);
       return {...publicOrder(row),...order,quoteUrl:shareable&&key&&hash(key)===offerHash?quoteUrl(key):undefined};
     });
-    return json({growth:{...growthConfig(),projects:await projects()},guides:await guides(),sales:await guideSales(),packages:await packages(),bank:await bank(),upi:await setting('upi'),tax:await setting('tax'),receipt:await setting('receipt'),storefront:await setting('storefront'),orders,methods:await enabled(),demo:demo(),emailReady:emailReady()});
+    return json({integrations:integrationStatus(),growth:{...growthConfig(),editorial:await setting('editorial'),projects:await projects()},guides:await guides(),sales:await guideSales(),packages:await packages(),bank:await bank(),upi:await setting('upi'),tax:await setting('tax'),receipt:await setting('receipt'),storefront:await setting('storefront'),orders,methods:await enabled(),demo:demo(),emailReady:emailReady()});
   }
   return error('Page not found.',404);
 }
@@ -184,10 +188,11 @@ async function order(req,body) {
   const template=await setting('receipt');
   const payee=await destination(mode);
   const guide=body.guide&&(await publishedGuides()).find(entry=>entry.slug===body.guide&&entry.packageId===item.id);
+  const campaign=typeof body.campaign==='string'&&await get("SELECT id FROM campaigns WHERE id=? AND json_extract(data,'$.packageId')=?",body.campaign,item.id);
   if(!payee)return error('This payment option is unavailable.');
   const data={product:item.id,name:item.name,tier:item.tier,term:item.term,currency,amount,email,receiptEmail2:uniqueReceiptEmail(email,second),customer:name,note,method:mode,billing,tax,
     domain,years,configuration,scope:item.scope,receiptLines:[...(item.receiptLines||[]),...(template.lines||[])],receiptFooter:template.footer,
-    guide:guide?.slug,...payee};
+    guide:guide?.slug,campaign:campaign?.id,...payee};
   await run('INSERT INTO orders(id,token,data,status,created_at) VALUES (?,?,?,?,?)',id,hash(key),JSON.stringify(data),quote?'quote':'pending',new Date().toISOString());
   return openPayment(id,key,data);
 }
@@ -330,7 +335,10 @@ async function webhook(req,provider) {
     return error('Payment could not be reconciled.',409);
   }
 }
-export async function POST(req,{params}) {
+export async function POST(req,context){
+  return withCredentials(()=>writeRequest(req,context));
+}
+async function writeRequest(req,{params}) {
   const path=(await params).path.join('/');
   if(!storageAvailable()) return error('Connect a persistent database to enable checkout and admin.',503);
   if(path==='webhook/stripe'||path==='webhook/razorpay') {
@@ -362,6 +370,11 @@ export async function POST(req,{params}) {
   if(path==='order/accept')return acceptQuote(req,body);
   if(!path.startsWith('admin/')) return error('Page not found.',404);
   if(!admin(req)) return error('Sign in to continue.',401);
+  if(path==='admin/integration'){
+    if(await limited('integration:'+client(req),15,900))return error('Please try again later.',429);
+    if(!validPassword(body.password))return error('Enter the current admin password.',403);
+    return updateIntegration(body);
+  }
   if(path.startsWith('admin/growth/')){
     if(await limited('growth:'+client(req),40,600))return error('Try again later.',429);
     try{return await growthAction(path.split('/')[2],body);}

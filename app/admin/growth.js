@@ -1,9 +1,13 @@
 'use client';
+import { useState } from 'react';
+import { money } from '../../lib/catalog.mjs';
 import ShareLink from '../share-link';
 import Outreach from './outreach';
 
 export default function Growth({data,busy,save,api}){
-  const {connections,site,scheduler,projects}=data.growth;
+  const {connections,site,scheduler,projects,editorial}=data.growth;
+  const [periods,setPeriods]=useState([]);
+  const [progress,setProgress]=useState('');
   const providers=['OpenAI','Gemini'].filter(name=>connections[name]);
   const checks=[
     ['India UPI',data.methods.INR.includes('upi')],
@@ -42,6 +46,28 @@ export default function Growth({data,busy,save,api}){
       </section>
     </div>
     <section className="stack">
+      <section className="admin-card form">
+        <h2>Google search performance</h2>
+        {connections.Google?<button type="button" className="btn outline" onClick={async ()=>{
+          setProgress('Loading…');setPeriods([]);
+          try{
+            const result=await api('/growth/performance',{});
+            setPeriods(result.periods);setProgress('');
+          }catch(error){setProgress(error.message);}
+        }}>Compare two 28-day periods</button>:<p>Connect Google Search Console under Connections to see actual search traffic.</p>}
+        {progress&&<p role="status">{progress}</p>}
+        {periods.map(({startDate,endDate,metrics})=><div key={startDate}>
+          <strong>{startDate} – {endDate}</strong>
+          <p>{metrics?metrics.clicks+' clicks · '+metrics.impressions+' impressions · '+(metrics.ctr*100).toFixed(1)+'% CTR · '+metrics.position.toFixed(1)+' average position':'No data returned'}</p>
+        </div>)}
+        <h3>Weekly guide draft</h3>
+        <p className="quiet">Every Monday, draft one guide for an active package without an existing guide. Review it in Search &amp; guides before publishing. API charges may apply.</p>
+        <label>Draft provider<select value={editorial.provider||''} disabled={busy||(!scheduler&&!editorial.provider)} onChange={event=>save('/growth/editorial',{provider:event.target.value},'Weekly drafting updated.')}>
+          <option value="">Off</option>
+          {['OpenAI','Gemini'].map(name=><option key={name} disabled={!connections[name]}>{name}</option>)}
+        </select></label>
+        {editorial.last&&<p>Last run {editorial.last.day} · Guide {editorial.last.guide} · {editorial.last.count} visibility checks completed · {editorial.last.failed} failed</p>}
+      </section>
       <form className="admin-card form" onSubmit={event=>{
         event.preventDefault();
         save('/growth/project',Object.fromEntries(new FormData(event.currentTarget)),'Private report created.');
@@ -56,6 +82,24 @@ export default function Growth({data,busy,save,api}){
       </form>
       {projects.map(project=><article key={project.id} className="admin-card stack">
         <h3>{project.brand}</h3><p>{project.question}</p>
+        {project.subscription?<a href={project.subscription} target="_blank" rel="noreferrer">
+          {project.monthlyFee?money(project.monthlyFee,project.billingCurrency)+' per month · ':''}View Stripe subscription link ↗
+        </a>:<details><summary>Add monthly SEO billing</summary>
+          {data.methods.AUD.includes('stripe')?<form className="form" onSubmit={event=>{
+            event.preventDefault();
+            const fields=new FormData(event.currentTarget);
+            const amount=Math.round(Number(fields.get('amount'))*100);
+            const currency=fields.get('currency');
+            if(window.confirm('Create a recurring '+money(amount,currency)+' monthly Stripe link on this client report?')){
+              save('/growth/subscribe',{id:project.id,amount,currency},'Stripe subscription link added to the report.');
+            }
+          }}>
+            <label>Currency<select name="currency"><option>AUD</option><option>USD</option><option>EUR</option></select></label>
+            <label>Monthly SEO fee<input name="amount" type="number" min="1" max="1000000" step="0.01" required/></label>
+            <p className="quiet">Creates a Stripe price and payment link. Manage subscriptions, cancellations and billing receipts in Stripe.</p>
+            <button className="btn outline" disabled={busy}>Create Stripe subscription link</button>
+          </form>:<p>Set up Stripe in Connections to create a monthly payment link.</p>}
+        </details>}
         <Outreach project={project} guides={published} api={api} emailEnabled={data.emailReady&&!data.demo} discovery={connections.OpenAI} site={site}/>
         <div className="order-actions">
           <a className="btn outline" href={project.url} target="_blank" rel="noreferrer">View report ↗</a>
