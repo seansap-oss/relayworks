@@ -24,7 +24,7 @@ export default function Ads({data,api}){
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState('');
   const [dirty,setDirty]=useState(false);
-  const providers=['OpenAI','Gemini','Grok'].filter(name=>data.growth.connections[name]);
+  const providers=['Grok','Gemini','OpenAI'].filter(name=>data.growth.connections[name]);
   const item=available.find(pack=>pack.id===form?.packageId);
   useEffect(()=>{
     api('/growth/campaigns',{}).then(result=>setList(result.items)).catch(error=>setMessage(error.message));
@@ -38,8 +38,9 @@ export default function Ads({data,api}){
     setBusy(true);setMessage('');
     try{
       if(provider){
-        const {copy}=await api('/growth/ad-draft',{...form,provider});
+        const {copy,model}=await api('/growth/ad-draft',{...form,provider});
         update(copy);
+        setMessage('Drafted with '+model+'.');
       }else{
         const {id}=await api('/growth/campaign',form);
         const result=await api('/growth/campaigns',{});

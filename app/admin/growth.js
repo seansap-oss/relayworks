@@ -64,7 +64,7 @@ export default function Growth({data,busy,save,api}){
         <p className="quiet">Every Monday, draft one guide for an active package without an existing guide. Review it in Search &amp; guides before publishing. API charges may apply.</p>
         <label>Draft provider<select value={editorial.provider||''} disabled={busy||(!scheduler&&!editorial.provider)} onChange={event=>save('/growth/editorial',{provider:event.target.value},'Weekly drafting updated.')}>
           <option value="">Off</option>
-          {['OpenAI','Gemini'].map(name=><option key={name} disabled={!connections[name]}>{name}</option>)}
+          {['Grok','Gemini','OpenAI'].map(name=><option key={name} disabled={!connections[name]}>{name}</option>)}
         </select></label>
         {editorial.last&&<p>Last run {editorial.last.day} · Guide {editorial.last.guide} · {editorial.last.count} visibility checks completed · {editorial.last.failed} failed</p>}
       </section>

@@ -88,8 +88,8 @@ function Editor({initial,packages,save,busy,api,connections}){
     <label>Guide text · Markdown<textarea {...field('body')} rows={15} maxLength={15000}/></label>
     <details><summary>Generate a draft for review</summary>
       <p className="quiet">Uses the package details and search phrase. Provider charges may apply.</p>
-      {!connections.OpenAI&&!connections.Gemini&&<p>Set an API key and model in the hosting environment to enable drafting.</p>}
-      {['OpenAI','Gemini'].filter(name=>connections[name]).map(provider=><button key={provider} type="button" className="btn outline" disabled={generating||busy} onClick={async ()=>{
+      {!connections.Grok&&!connections.OpenAI&&!connections.Gemini&&<p>Set an API key and model in the hosting environment to enable drafting.</p>}
+      {['Grok','Gemini','OpenAI'].filter(name=>connections[name]).map(provider=><button key={provider} type="button" className="btn outline" disabled={generating||busy} onClick={async ()=>{
         setGenerating(true);setProblem('');setSuggestion('');
         try{
           const result=await api('/growth/draft',{provider,keyword:guide.keyword,packageId:guide.packageId});

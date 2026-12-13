@@ -27,26 +27,41 @@ export default function Connections({data,save,busy,feedback}){
   const [lastAction,setLastAction]=useState('');
   const resultFor=action=>lastAction===action&&feedback&&
     <p role="status" className={feedback.error?'error':'notice'}>{feedback.text}</p>;
-  const [group,select]=useState(data.ai.provider);
+  const [group,select]=useState(data.ai.caps||!data.ai.monthly?'Grok':data.ai.provider);
+  const [split,setSplit]=useState(Boolean(data.ai.caps||!data.ai.monthly));
   const {groups,enabled}=data.integrations;
   const {fields,revision,locked}=groups[group];
   const [url,help]=setup[group];
   const ai=data.ai;
   return <div className="stack">
-    <form className="form admin-card" key={ai.provider+ai.monthly} onSubmit={async e=>{
+    <form className="form admin-card" key={JSON.stringify([ai.provider,ai.monthly,ai.caps])} onSubmit={async e=>{
       e.preventDefault();
       const form=e.currentTarget;
-      const {password,provider,monthly}=Object.fromEntries(new FormData(form));
+      const {password,provider,monthly,Grok,Gemini}=Object.fromEntries(new FormData(form));
       setLastAction('limits');
-      if(await save('/ai',{password,provider,monthly:Math.round(Number(monthly)*100)},'AI limits updated.'))form.reset();
+      const cents=value=>Math.round(Number(value)*100);
+      const options=split?{caps:{Grok:cents(Grok),Gemini:cents(Gemini)}}:{provider,monthly:cents(monthly)};
+      if(await save('/ai',{password,...options},'AI limits updated.'))form.reset();
     }}>
       <h2>AI spending · {ai.period} UTC</h2>
       <strong>US${(ai.used/100).toFixed(2)} reserved of US${(ai.monthly/100).toFixed(2)} · {ai.attempts} attempts</strong>
       <progress style={{width:'100%'}} value={ai.used} max={ai.monthly||1}/>
-      {!ai.monthly?<p className="notice">AI is paused. Save an API key below, then choose a monthly limit above zero.</p>:!data.growth.connections[ai.provider]?<p className="notice">Connect {ai.provider} below for customer ads.</p>:null}
+      <p className="notice">{!ai.monthly?'AI generation is paused. Save limits to enable it.':ai.caps?'Active · Grok first, Gemini backup':'Active · '+ai.provider+' for customer ads, shared budget'}</p>
+      <label>Routing<select value={split?'split':'shared'} onChange={e=>setSplit(e.target.value==='split')}>
+        <option value="split">Grok first → Gemini backup</option>
+        <option value="shared">Single customer provider · shared allowance</option>
+      </select></label>
+      {split?<div className="stack">
+        <div className="two">{['Grok','Gemini'].map(provider=><label key={provider}>{provider} per month (USD)
+          <input type="number" name={provider} min="0" max="1000" step="0.01" required
+            defaultValue={ai.caps?ai.caps[provider]/100:provider==='Grok'?10:5}/>
+          <span className="quiet">USD {((ai.byProvider[provider]||0)/100).toFixed(2)} reserved · {data.growth.connections[provider]?'Configured':'Unavailable'}</span>
+        </label>)}</div>
+        <p className="quiet">Customer ads and Grok drafts can use Gemini when Grok is unavailable or out of allowance. Each attempt must fit both site and order limits. Choose Gemini directly for individual drafts. OpenAI is paused in this mode.</p>
+      </div>:
       <div className="two"><label>Customer ad provider<select name="provider" defaultValue={ai.provider}>{['Gemini','Grok','OpenAI'].map(p=><option key={p}>{p}</option>)}</select></label>
-        <label>Site limit per month (USD)<input type="number" min="0" max="1000" step="0.01" name="monthly" defaultValue={ai.monthly/100} required/></label></div>
-      <p className="quiet">Zero pauses all AI. Each customer ad attempt reserves US$0.10, staff and scheduled requests US$0.20, and web research US$0.50. Failed calls keep their reserve. These are conservative allowances, not billed costs. Set provider limits too. Edit each package to include ads.</p>
+        <label>Site limit per month (USD)<input type="number" min="0" max="1000" step="0.01" name="monthly" defaultValue={ai.monthly/100} required/></label></div>}
+      <p className="quiet">Zero pauses the corresponding allowance. Each customer ad attempt reserves US$0.10, staff and scheduled requests US$0.20, and web research US$0.50. Failed calls keep their reserve. These are conservative allowances, not billed costs. Set provider limits too. Edit each package to include ads.</p>
       <SecretField/>
       <p className="quiet">Use the password you use to sign in to RelayWorks admin.</p>
       {resultFor('limits')}
@@ -93,13 +108,14 @@ export default function Connections({data,save,busy,feedback}){
         <button className="btn primary" disabled={busy||!enabled||locked}>Save connection</button>
         {fields.some(field=>field.set)&&<button className="btn outline" value="disable" disabled={busy||!enabled||locked}>Disable connection</button>}
       </div>
-      {group==='Gemini'&&<>
-        <p className="quiet">Check the saved key and model with Google without generating content. Unsaved changes are ignored.</p>
+      {['Grok','Gemini'].includes(group)&&<>
+        <p className="quiet">Check the saved key and model with {group==='Grok'?'xAI':'Google'} without generating content. Unsaved changes are ignored.</p>
         <button type="button" className="btn outline" disabled={busy||locked||!fields.every(f=>f.set)}
           onClick={()=>{
             setLastAction(group);
-            save('/gemini-check',{},'Google accepted the saved Gemini key and returned the configured model. No content generated.');
-          }}>Check saved Gemini key</button>
+            if(group==='Grok')save('/grok-check',{},'xAI accepted the saved Grok key and listed grok-4.7. No content generated.');
+            else save('/gemini-check',{},'Google accepted the saved Gemini key and returned the configured model. No content generated.');
+          }}>Check saved {group} key</button>
       </>}
     </form>
   </div></div>;
