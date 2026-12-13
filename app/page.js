@@ -27,7 +27,7 @@ export default async function Home(){
       }))
     }
   };
-  const initial={packages:active,methods:{},defaultCurrency:settings.currency||'INR',preview:true};
+  const initial={packages:active.map(({adBudget,...item})=>item),methods:{},defaultCurrency:settings.currency||'INR',preview:true};
   return <>
     <script type="application/ld+json" dangerouslySetInnerHTML={{__html:JSON.stringify(business).replaceAll('<','\\u003c')}}/>
     <Store initial={initial} blogEnabled={Boolean((await publishedGuides()).length||(await integrationValue('POLARRANK_READ_TOKEN')))}/>

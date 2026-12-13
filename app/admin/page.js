@@ -25,12 +25,13 @@ async function api(path,body) {
 }
 function PackageForm({item,categories,save,busy}) {
   const [term,setTerm]=useState(item.term);
+  const [[credits,budget],grant]=useState([item.adCredits||0,(item.adBudget||0)/100]);
   return <form className="form admin-card" onSubmit={event=>{
     event.preventDefault();
     const form=Object.fromEntries(new FormData(event.currentTarget));
     const prices=Object.fromEntries(currencies.map(currency=>[currency,term==='quote'||!form[currency]?null:minorUnits(form[currency])]));
     save('/package',{id:item.id,name:form.name,description:form.description,category:form.category,
-      subcategory:form.subcategory,tier:form.tier,term,active:form.active==='on',prices,
+      subcategory:form.subcategory,tier:form.tier,term,active:form.active==='on',prices,adCredits:Number(credits),adBudget:minorUnits(String(budget)),
       gstAU:form.gstAU==='on',gstIN:form.gstIN?minorUnits(form.gstIN):0,sac:form.sac,
       scope:form.scope,receiptLines:form.receiptLines,providerUrl:form.providerUrl,domainOptions:form.domainOptions==='on'},'Package saved.');
   }}>
@@ -49,6 +50,14 @@ function PackageForm({item,categories,save,busy}) {
     <label>Package receipt lines, one per line<textarea name="receiptLines" maxLength={500} rows={3} defaultValue={(item.receiptLines||[]).join('\n')} /></label>
     <div className="two"><label>Service tier<select name="tier" defaultValue={item.tier||''}><option value="">No tier</option><option>Basic</option><option>Medium</option><option>Custom</option></select></label>
     <label>Checkout type<select value={term} onChange={event=>setTerm(event.target.value)}><option value="one-time">Buy now · One-time</option><option value="month">Buy now · One month</option><option value="year">Buy now · One year</option><option value="quote">Request a custom quote</option></select></label></div>
+    <fieldset className="stack"><legend>Customer ad credits</legend>
+      <div className="two">
+        <label>Text ads per purchase<input type="number" min="0" max="40" required value={credits} onChange={e=>grant([e.target.value,budget])}/></label>
+        <label>API cap per purchase (USD)<input type="number" min={Number(credits)/10} max={Number(credits)?4:0} step="0.01" required value={budget} onChange={e=>grant([credits,e.target.value])}/></label>
+      </div>
+      <div className="order-actions">{[[2,2],[4,3],[0,0]].map(([count,cost])=><button type="button" className="btn outline" key={count} onClick={()=>grant([count,cost])}>{count?count+' ads · US$'+cost:'No ads'}</button>)}</div>
+      <p className="quiet">Each attempt reserves US$0.10. Allowances apply once per paid package in any currency. Only a new purchase adds credits. Set up your provider and monthly limit in AI &amp; API settings before selling.</p>
+    </fieldset>
     {term!=='quote'&&<fieldset><legend>Prices</legend><div className="two">{currencies.map(code=><label key={code}>{code}<input name={code} inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" placeholder="Unavailable" defaultValue={item.prices[code]?String(item.prices[code]/100):''}/></label>)}</div><p className="quiet">Set a price for each currency customers can choose.</p></fieldset>}
     <fieldset><legend>GST for this service</legend>
       <label className="checkbox"><input type="checkbox" name="gstAU" defaultChecked={item.gstAU}/> Australian standard GST</label>
@@ -261,7 +270,7 @@ export default function Admin(){
     try{setData(await api(''));}
     catch(error){setData(null);if(error.status!==401)setFeedback({text:error.message,error:true});}
   }
-  useEffect(()=>{refresh();},[]);
+  useEffect(()=>{if(location.hash==='#ai')setPanel('connections');refresh();},[]);
   async function save(path,fields,message){
     setBusy(true);setFeedback(null);
     try {
@@ -285,7 +294,7 @@ export default function Admin(){
       <label>Admin password<input name="password" type="password" autoComplete="current-password" required/></label><button className="btn primary" disabled={busy}>Sign in</button>
     </form>}
     {data&&<>
-      <div className="filters">{[['cat','Packages'],['search','Search & guides'],['growth','Growth'],['ads','Ad studio'],['connections','Connections'],['invoice','Payment requests'],['pay','Payment settings'],['tax','GST & receipts'],['orders','Orders & quotes']].map(([value,title])=><button className="filter" aria-pressed={panel===value} key={value} onClick={()=>{setPanel(value);setFeedback(null);if(value==='invoice'&&panel!==value)setInvoiceDraft(null);}}>{title}</button>)}</div>
+      <div className="filters">{[['cat','Packages'],['connections','AI & API settings'],['search','Search & guides'],['growth','Growth'],['ads','Ad studio'],['invoice','Payment requests'],['pay','Payment settings'],['tax','GST & receipts'],['orders','Orders & quotes']].map(([value,title])=><button className="filter" aria-pressed={panel===value} key={value} onClick={()=>{setPanel(value);setFeedback(null);if(value==='invoice'&&panel!==value)setInvoiceDraft(null);}}>{title}</button>)}</div>
       {panel==='connections'&&<Connections data={data} save={save} busy={busy}/>}
       {panel==='ads'&&<Ads data={data} api={api}/>}
       {panel==='search'&&<Search data={data} api={api} save={save} busy={busy}/>}
@@ -298,7 +307,7 @@ export default function Admin(){
       {panel==='cat'&&<div className="admin-grid"><section className="admin-card stack"><h2>Service menu</h2><button className="btn primary" onClick={()=>setEditing('new')}>Add package</button>
         {data.packages.map(item=><button key={item.id} className={'package-row '+(editing===item.id?'selected':'')} onClick={()=>setEditing(item.id)}><strong>{item.name}</strong><span>{item.category}{item.subcategory?' / '+item.subcategory:''}{item.active?'':' · Hidden'}</span></button>)}
       </section><PackageForm key={editing+JSON.stringify(data.packages.find(item=>item.id===editing))} item={data.packages.find(item=>item.id===editing)||empty} categories={[...new Set(data.packages.map(item=>item.category))]} save={save} busy={busy}/></div>}
-      {panel==='pay'&&<div className="admin-grid"><div className="admin-card stack"><h2>Enabled methods</h2>{currencies.map(currency=><div key={currency} className="order"><strong>{currency}</strong><span>{data.methods[currency].map(method=>methods[method]).join(', ')||'Unavailable'}</span></div>)}<p className="notice">{data.demo?'Receipt email is simulated in demo mode.':data.emailReady?'Receipt email settings are present. Verify delivery with a controlled test.':'Connect Resend under Connections for automatic receipt emails. Customers can download their PDF after you confirm the transfer.'}</p></div><div className="stack"><BankForm key={JSON.stringify(data.bank)} info={data.bank} save={save} busy={busy}/><UpiForm key={data.upi.id+Boolean(data.upi.qr)} info={data.upi} save={save} busy={busy}/></div></div>}
+      {panel==='pay'&&<div className="admin-grid"><div className="admin-card stack"><h2>Enabled methods</h2>{currencies.map(currency=><div key={currency} className="order"><strong>{currency}</strong><span>{data.methods[currency].map(method=>methods[method]).join(', ')||'Unavailable'}</span></div>)}<p className="notice">{data.demo?'Receipt email is simulated in demo mode.':data.emailReady?'Receipt email settings are present. Verify delivery with a controlled test.':'Connect Resend under AI &amp; API settings for automatic receipt emails. Customers can download their PDF after you confirm the transfer.'}</p></div><div className="stack"><BankForm key={JSON.stringify(data.bank)} info={data.bank} save={save} busy={busy}/><UpiForm key={data.upi.id+Boolean(data.upi.qr)} info={data.upi} save={save} busy={busy}/></div></div>}
       {panel==='tax'&&<div className="admin-grid"><TaxForm key={JSON.stringify(data.tax)} info={data.tax} save={save} busy={busy}/><ReceiptTemplate key={JSON.stringify(data.receipt)} info={data.receipt} save={save} busy={busy}/></div>}
       {panel==='orders'&&<Fulfilment orders={data.orders} save={save} busy={busy} editInvoice={order=>{setInvoiceDraft(order);setInvoice(null);setFeedback(null);setPanel('invoice');}}/>}
     </>}

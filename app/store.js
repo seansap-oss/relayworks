@@ -119,6 +119,31 @@ function QuoteCheckout({order,choice,accessKey,accepted}){
     <button className="btn primary" disabled={busy}>{busy?'Opening payment…':order.items?'Continue to payment':'Accept quote and continue to payment'}</button>
   </form>;
 }
+function CustomerAds({order,accessKey}){
+  const [result,setResult]=useState(order);
+  const [busy,setBusy]=useState(false);
+  const [problem,setProblem]=useState('');
+  const remaining=order.adCredits-(result.ads||[]).length;
+  return <section className="stack no-print">
+    <h3>Your ad drafts · {remaining} of {order.adCredits} left</h3>
+    {result.ads?.map((copy,i)=><label key={i}>Ad {i+1}<textarea rows={6} readOnly value={copy} onFocus={e=>e.target.select()}/></label>)}
+    {result.inProgress?<p>A draft is processing. Reopen your order to refresh.</p>:remaining>0&&<form className="form" onSubmit={async e=>{
+      e.preventDefault();
+      const brief=new FormData(e.currentTarget).get('brief');
+      setBusy(true);setProblem('');
+      try{setResult(await api('order/ad',{brief,token:accessKey}));}
+      catch(err){setProblem(err.message);}
+      finally{setBusy(false);}
+    }}>
+      <label>Business, offer and audience<textarea name="brief" required maxLength={600} rows={3} placeholder="Local bakery offering Saturday pickup for families in Sydney"/></label>
+      <p className="quiet">Your brief goes to an AI provider. Omit private details. Review the copy before posting. Anyone with your private order link can access these drafts.</p>
+      <button className="btn primary" disabled={busy}>{busy?'Writing…':'Create one text ad'}</button>
+      {problem&&<p role="alert" className="error">{problem}</p>}
+    </form>}
+    <ShareLink href={'/?order='+encodeURIComponent(accessKey)} label="Copy private order link"/>
+  </section>;
+}
+
 function Order({order,accessKey,refresh,error,accepted,preferredCurrency}){
   const [selection,setSelection]=useState('');
   if(!order)return <p className={error?'error':'quiet'}>{error||'Loading order…'}</p>;
@@ -151,6 +176,7 @@ function Order({order,accessKey,refresh,error,accepted,preferredCurrency}){
       <div className="upi-preview"><img src={'/api/upi-qr?token='+encodeURIComponent(accessKey)} alt="UPI QR for this order" width="164" height="164"/><dl><dt>Payee</dt><dd>{order.upi.name}</dd><dt>UPI ID</dt><dd>{order.upi.id}</dd></dl></div>
       {order.upiUrl&&<div className="order-actions"><a className="btn outline" href={order.upiUrl}>Open UPI app</a></div>}
     </div>}
+    {order.adCredits>0&&(paid?<CustomerAds order={order} accessKey={accessKey}/>:<p>Includes {order.adCredits} AI text ad credits after payment.</p>)}
     <div className="order-actions no-print">{paid&&<a className="btn primary" href={'/api/receipt?token='+encodeURIComponent(accessKey)} download>Download receipt PDF</a>}
       {order.paymentRequest&&<a className="btn outline" href={'/api/payment-request?token='+encodeURIComponent(accessKey)+'&currency='+currency} download>Download payment request PDF</a>}
       {order.checkoutUrl&&<a className="btn primary" href={order.checkoutUrl}>Continue to payment</a>}
@@ -281,7 +307,7 @@ export default function Store({initial,blogEnabled}) {
       const code=packageCurrency(item,currency,catalog.methods);
       const price=item.term==='quote'?null:item.prices[code];
       const link=packageLink(item.id,code);
-      return <article key={item.id} className="card"><div className="category-label"><span>{item.subcategory||item.category}</span>{item.tier&&<span className={'tier '+item.tier.toLowerCase()}>{item.tier}</span>}</div><h3>{item.name}</h3><p>{item.description}</p>
+      return <article key={item.id} className="card"><div className="category-label"><span>{item.subcategory||item.category}</span>{item.tier&&<span className={'tier '+item.tier.toLowerCase()}>{item.tier}</span>}</div><h3>{item.name}</h3><p>{item.description}</p>{item.adCredits>0&&<strong>Includes {item.adCredits} AI text ad credits</strong>}
         <div className="price">{price?money(price,code):'Custom quote'} {price&&<small>{item.term==='one-time'?'one-time':'/ '+item.term}</small>}</div>
         <div className="service-actions">
           <a className="btn outline" href={link} onClick={event=>{if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;event.preventDefault();choose(item);}} aria-label={(price?'Buy ':'Request a quote for ')+item.name}>{price?'Buy now':'Request a quote'}<span aria-hidden="true">→</span></a>

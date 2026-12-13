@@ -54,7 +54,7 @@ export default function Growth({data,busy,save,api}){
             const result=await api('/growth/performance',{});
             setPeriods(result.periods);setProgress('');
           }catch(error){setProgress(error.message);}
-        }}>Compare two 28-day periods</button>:<p>Connect Google Search Console under Connections to see actual search traffic.</p>}
+        }}>Compare two 28-day periods</button>:<p>Connect Google Search Console under AI & API settings to see actual search traffic.</p>}
         {progress&&<p role="status">{progress}</p>}
         {periods.map(({startDate,endDate,metrics})=><div key={startDate}>
           <strong>{startDate} – {endDate}</strong>
@@ -98,7 +98,7 @@ export default function Growth({data,busy,save,api}){
             <label>Monthly SEO fee<input name="amount" type="number" min="1" max="1000000" step="0.01" required/></label>
             <p className="quiet">Creates a Stripe price and payment link. Manage subscriptions, cancellations and billing receipts in Stripe.</p>
             <button className="btn outline" disabled={busy}>Create Stripe subscription link</button>
-          </form>:<p>Set up Stripe in Connections to create a monthly payment link.</p>}
+          </form>:<p>Set up Stripe in AI & API settings to create a monthly payment link.</p>}
         </details>}
         <Outreach project={project} guides={published} api={api} emailEnabled={data.emailReady&&!data.demo} discovery={connections.OpenAI} site={site}/>
         <div className="order-actions">

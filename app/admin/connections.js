@@ -2,16 +2,19 @@
 import { useState } from 'react';
 
 const setup={
+  Gemini:['https://aistudio.google.com/apikey','Create a dedicated Google AI Studio key. Leave billing off for free-tier use where available. Uses gemini-3.1-flash-lite.'],
+  Grok:['https://console.x.ai/','Create an xAI API key for grok-4.7. Use prepaid credits, turn off auto-recharge and set invoiced spending to zero.'],
+  OpenAI:['https://platform.openai.com/api-keys','Use a dedicated project key with access to gpt-5-mini. Publisher research also uses web search.'],
   Stripe:['https://dashboard.stripe.com/apikeys','Activate your account. Create a webhook for checkout.session.completed and checkout.session.async_payment_succeeded. Use the same mode for the key and signing secret.'],
   Resend:['https://resend.com/domains','Verify your sending domain, add its DNS records, then create an API key with sending access. Use an address on that domain.'],
-  OpenAI:['https://platform.openai.com/api-keys','Enable API billing and enter a Responses API model available to your account. Publisher research also requires web search support.'],
-  Gemini:['https://aistudio.google.com/apikey','Create a Gemini API key and choose a model that supports generateContent.'],
+
   Google:['https://console.cloud.google.com/apis/library/searchconsole.googleapis.com','Enable Search Console API. Create a service account JSON key, then grant its email read access to your verified property in Search Console.'],
   Razorpay:['https://dashboard.razorpay.com/','Use the merchant account ID and API keys. Create a webhook for payment_link.paid and enter the same webhook secret here.'],
   PolarRank:['https://polarrank.ai/integrations/nextjs','Optional external blog feed. Connect the Next.js reader to /blog. The revalidation secret is optional.']
 };
 const paths={Stripe:'/api/webhook/stripe',Razorpay:'/api/webhook/razorpay',PolarRank:'/api/revalidate'};
 const names={
+  XAI_API_KEY:'Grok API key',
   OPENAI_MODEL:'OpenAI model ID',GEMINI_MODEL:'Gemini model ID',GSC_SITE_URL:'Search Console property',GSC_SERVICE_ACCOUNT:'Service account JSON',
   RECEIPT_FROM:'Sender email',STRIPE_SECRET_KEY:'Stripe secret key',STRIPE_WEBHOOK_SECRET:'Stripe webhook signing secret',
   OPENAI_API_KEY:'OpenAI API key',GEMINI_API_KEY:'Gemini API key',RESEND_API_KEY:'Resend API key',
@@ -20,15 +23,33 @@ const names={
 };
 
 export default function Connections({data,save,busy}){
-  const [group,select]=useState('Stripe');
+  const [group,select]=useState(data.ai.provider);
   const {groups,enabled}=data.integrations;
   const {fields,revision,locked}=groups[group];
   const [url,help]=setup[group];
-  return <div className="admin-grid">
+  const ai=data.ai;
+  return <div className="stack">
+    <form className="form admin-card" key={ai.provider+ai.monthly} onSubmit={async e=>{
+      e.preventDefault();
+      const form=e.currentTarget;
+      const {password,provider,monthly}=Object.fromEntries(new FormData(form));
+      if(await save('/ai',{password,provider,monthly:Math.round(Number(monthly)*100)},'AI limits updated.'))form.reset();
+    }}>
+      <h2>AI spending · {ai.period} UTC</h2>
+      <strong>US${(ai.used/100).toFixed(2)} reserved of US${(ai.monthly/100).toFixed(2)} · {ai.attempts} attempts</strong>
+      <progress style={{width:'100%'}} value={ai.used} max={ai.monthly||1}/>
+      {!ai.monthly?<p className="notice">AI is paused. Save an API key below, then choose a monthly limit above zero.</p>:!data.growth.connections[ai.provider]?<p className="notice">Connect {ai.provider} below for customer ads.</p>:null}
+      <div className="two"><label>Customer ad provider<select name="provider" defaultValue={ai.provider}>{['Gemini','Grok','OpenAI'].map(p=><option key={p}>{p}</option>)}</select></label>
+        <label>Site limit per month (USD)<input type="number" min="0" max="1000" step="0.01" name="monthly" defaultValue={ai.monthly/100} required/></label></div>
+      <p className="quiet">Zero pauses all AI. Each customer ad attempt reserves US$0.10, staff and scheduled requests US$0.20, and web research US$0.50. Failed calls keep their reserve. These are conservative allowances, not billed costs. Set provider limits too. Edit each package to include ads.</p>
+      <label>Confirm admin password<input type="password" autoComplete="current-password" required name="password"/></label>
+      <button className="btn primary" disabled={busy}>Save AI limits</button>
+    </form>
+    <div className="admin-grid">
     <section className="admin-card stack">
-      <h2>Connections</h2>
+      <h2>API keys &amp; integrations</h2>
       {Object.keys(setup).map(name=><button key={name} className={'package-row '+(name===group?'selected':'')} onClick={()=>select(name)}>
-        <strong>{name}</strong>
+        <strong>{name==='Google'?'Google Search Console':name}</strong>
         <span>{groups[name].locked?'Key unavailable':groups[name].fields.every(field=>field.set||field.name==='POLARRANK_REVALIDATE_SECRET')?'Settings saved':'Setup needed'}</span>
       </button>)}
       <p className="quiet">Saved indicates that fields are filled. Each provider verifies credentials when used.</p>
@@ -49,7 +70,7 @@ export default function Connections({data,save,busy}){
       {group==='Google'&&<a href="https://search.google.com/search-console" target="_blank" rel="noreferrer">Open Search Console ↗</a>}
       {(!enabled||locked)&&<p className="error">Set or restore INTEGRATION_ENCRYPTION_KEY on your host to manage connections.</p>}
       <p className="quiet">Leave saved fields blank to keep them. Credentials are encrypted on the server.</p>
-      {fields.map(({name,set})=><label key={name}>{names[name]}
+      {fields.filter(field=>!field.name.endsWith('_MODEL')).map(({name,set})=><label key={name}>{names[name]}
         {name==='GSC_SERVICE_ACCOUNT'?<textarea rows={5} name={name} spellCheck={false} placeholder={set?'Saved':'Paste the JSON key here'}/>:
           <input name={name} type={name==='RECEIPT_FROM'?'email':name.endsWith('_MODEL')||name==='GSC_SITE_URL'?'text':'password'}
             autoComplete="off" placeholder={set?'Saved':name==='GSC_SITE_URL'?'sc-domain:example.com':name}/>}
@@ -60,5 +81,5 @@ export default function Connections({data,save,busy}){
         {fields.some(field=>field.set)&&<button className="btn outline" value="disable" disabled={busy||!enabled||locked}>Disable connection</button>}
       </div>
     </form>
-  </div>;
+  </div></div>;
 }
