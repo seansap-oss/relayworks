@@ -1,7 +1,7 @@
 'use client';
 import SecretField from './secret-field.js';
 import { useEffect, useState } from 'react';
-import { currencies, money, packageLink } from '../../lib/catalog.mjs';
+import { defaultCheckoutNotice, currencies, money, packageLink } from '../../lib/catalog.mjs';
 import ShareLink from '../share-link.js';
 import Search from './search.js';
 import Growth from './growth.js';
@@ -64,7 +64,7 @@ function PackageForm({item,categories,save,busy}) {
       <label className="checkbox"><input type="checkbox" name="gstAU" defaultChecked={item.gstAU}/> Australian standard GST</label>
       <div className="two"><label>India GST rate (%)<input name="gstIN" type="number" min="0" max="40" step="0.01" defaultValue={item.gstIN?item.gstIN/100:0}/></label>
       <label>India service code (SAC)<input name="sac" inputMode="numeric" maxLength={8} defaultValue={item.sac}/></label></div>
-      <p className="quiet">Enter GST-inclusive prices. GST appears when the relevant seller profile is enabled.</p>
+      <p className="quiet">Enter the final prices customers pay. GST appears when the relevant seller profile is enabled.</p>
     </fieldset>
     <label className="checkbox"><input name="active" type="checkbox" defaultChecked={item.active}/> Show in storefront</label>
     <button className="btn primary" disabled={busy}>Save package</button>
@@ -208,7 +208,7 @@ function InvoiceForm({packages,save,busy,result,methods,initial}){
           return {...row,prices:{...defaults,...row.prices}};
         }));
       }}><option value="INR">INR only</option><option value="AUD">AUD only</option><option value="INR,AUD">INR and AUD</option><option value="AUD,INR">AUD and INR</option></select></label>
-      <p className="quiet">The first currency is shown by default. Prices are the exact totals including any applicable GST.</p>
+      <p className="quiet">The first currency is shown by default. Enter the final amount for each currency.</p>
       {selected.some(code=>!methods[code]?.some(method=>code==='INR'?['upi','razorpay'].includes(method):['bank','stripe'].includes(method)))&&<p className="notice">One or more selected currencies still need a live payment method in Payment settings.</p>}
       <div className="two"><label>Client name<input name="customer" defaultValue={initial?.customer} maxLength={100} required/></label><label>Client email (optional)<input name="email" defaultValue={initial?.email} type="email" maxLength={254} placeholder="Leave blank to collect at checkout"/></label></div>
       <label>Second receipt email (optional)<input name="receiptEmail2" defaultValue={initial?.receiptEmail2} type="email" maxLength={254}/></label>
@@ -238,7 +238,7 @@ function QuoteOffer({order,save,busy}){
     save('/quote',{id:order.id,...data,amount:minorUnits(data.amount)},'Quote link is ready to share.');
   }}>
     {order.quoteUrl&&<label>Private quote link<input readOnly value={order.quoteUrl} onFocus={event=>event.currentTarget.select()}/></label>}
-    <div className="two"><label>Final price including applicable GST<input name="amount" required inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" defaultValue={order.amount?String(order.amount/100):''}/></label>
+    <div className="two"><label>Final price<input name="amount" required inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" defaultValue={order.amount?String(order.amount/100):''}/></label>
     <label>Quote currency<select name="currency" defaultValue={order.currency}>{currencies.map(currency=><option key={currency}>{currency}</option>)}</select></label></div>
     <label>Agreed scope, one item per line<textarea name="scope" rows={3} required maxLength={880} defaultValue={(order.scope||[]).join('\n')}/></label>
     <label>Additional receipt notes<textarea name="receiptLines" rows={2} maxLength={500} defaultValue={(order.quoteReceiptLines||[]).join('\n')}/></label>
@@ -303,8 +303,11 @@ export default function Admin(){
       {panel==='invoice'&&<InvoiceForm key={invoiceDraft?.id||invoice?.id||'new'} packages={data.packages.filter(pack=>pack.active)} save={save} busy={busy} result={invoiceDraft?null:invoice} methods={data.methods} initial={invoiceDraft}/>}
       {panel==='cat'&&<form className="form admin-card" onSubmit={event=>{
         event.preventDefault();
-        save('/storefront',{currency:new FormData(event.currentTarget).get('currency')},'Storefront currency saved.');
-      }}><div className="two"><label>Default currency customers see<select key={data.storefront.currency} name="currency" defaultValue={data.storefront.currency||'INR'}>{currencies.map(code=><option key={code}>{code}</option>)}</select></label><button className="btn outline" disabled={busy}>Save storefront currency</button></div></form>}
+        save('/storefront',Object.fromEntries(new FormData(event.currentTarget)),'Storefront settings saved.');
+      }}><div className="two"><label>Default currency customers see<select key={data.storefront.currency} name="currency" defaultValue={data.storefront.currency||'INR'}>{currencies.map(code=><option key={code}>{code}</option>)}</select></label>
+        <label>Checkout notice (optional)<textarea name="checkoutNotice" rows={3} maxLength={400} defaultValue={data.storefront.checkoutNotice??defaultCheckoutNotice}/></label>
+      </div><p className="quiet">Shown at checkout and on payment links. Leave blank to hide.</p>
+      <button className="btn outline" disabled={busy}>Save storefront settings</button></form>}
       {panel==='cat'&&<div className="admin-grid"><section className="admin-card stack"><h2>Service menu</h2><button className="btn primary" onClick={()=>setEditing('new')}>Add package</button>
         {data.packages.map(item=><button key={item.id} className={'package-row '+(editing===item.id?'selected':'')} onClick={()=>setEditing(item.id)}><strong>{item.name}</strong><span>{item.category}{item.subcategory?' / '+item.subcategory:''}{item.active?'':' · Hidden'}</span></button>)}
       </section><PackageForm key={editing+JSON.stringify(data.packages.find(item=>item.id===editing))} item={data.packages.find(item=>item.id===editing)||empty} categories={[...new Set(data.packages.map(item=>item.category))]} save={save} busy={busy}/></div>}

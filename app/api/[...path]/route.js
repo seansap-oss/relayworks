@@ -59,7 +59,8 @@ async function readRequest(req,{params}) {
   }
   if(path==='catalog') {
     const tax=await setting('tax');
-    return json({packages:(await packages()).filter(item=>item.active).map(({adBudget,...item})=>item),methods:await enabled(),defaultCurrency:(await setting('storefront')).currency||'INR',indiaBilling:tax.india?.enabled===true,demo:demo()});
+    const storefront=await setting('storefront');
+    return json({packages:(await packages()).filter(item=>item.active).map(({adBudget,...item})=>item),methods:await enabled(),checkoutNotice:storefront.checkoutNotice,defaultCurrency:storefront.currency||'INR',indiaBilling:tax.india?.enabled===true,demo:demo()});
   }
   if(['order','receipt','payment-request','upi-qr'].includes(path)) {
     const key=req.nextUrl.searchParams.get('token');
@@ -432,7 +433,12 @@ async function writeRequest(req,{params}) {
   }
   if(path==='admin/storefront'){
     if(!currencies.includes(body.currency))return error('Choose a supported storefront currency.');
-    await saveSetting('storefront',{currency:body.currency});
+    const storefront=await setting('storefront');
+    if(body.checkoutNotice!==undefined){
+      if(typeof body.checkoutNotice!=='string'||body.checkoutNotice.length>400)return error('Use up to 400 characters for the checkout notice.');
+      storefront.checkoutNotice=body.checkoutNotice.trim();
+    }
+    await saveSetting('storefront',{...storefront,currency:body.currency});
     return json({ok:true});
   }
   if(path==='admin/payment-request')return createInvoice(body);

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { currencies, money, packageLink } from '../lib/catalog.mjs';
+import { defaultCheckoutNotice, currencies, money, packageLink } from '../lib/catalog.mjs';
 import { states } from '../lib/tax.mjs';
 import ShareLink from './share-link.js';
 
@@ -53,7 +53,10 @@ function ReceiptEmailFields({secondOnly=false}) {
   return <>{!secondOnly&&<label>Receipt email<input name="email" type="email" required autoComplete="email" maxLength={254}/></label>}
     <label>Second receipt email (optional)<input name="receiptEmail2" type="email" maxLength={254}/></label></>;
 }
-function Cart({item,currency,options,prices,changeCurrency,indiaBilling,initialNote,initialDomain,available,done}) {
+function CheckoutNotice({text=defaultCheckoutNotice}){
+  return text?<p className="quiet" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{text}</p>:null;
+}
+function Cart({notice,item,currency,options,prices,changeCurrency,indiaBilling,initialNote,initialDomain,available,done}) {
   const quote=item.term==='quote';
   const [selectedMethod,setMethod]=useState('');
   const [feedback,setFeedback]=useState('');
@@ -77,8 +80,9 @@ function Cart({item,currency,options,prices,changeCurrency,indiaBilling,initialN
   return <form className="form" onSubmit={submit}>
     <div className="summary"><strong>{item.name}</strong><strong>{quote?'Custom quote':money(price,currency)}</strong></div>
     {!quote&&prices.length>1&&<label>Currency<select value={currency} onChange={event=>{changeCurrency(event.target.value);setFeedback('');}}>{prices.map(code=><option key={code} value={code}>{money(item.prices[code],code)}</option>)}</select></label>}
-    {!quote&&<p className="quiet">Includes applicable GST. {item.term!=='one-time'&&'Covers one '+item.term+'. Renewals are billed separately. '}{domainOptions?'Domain and registrar charges are separate.':'Third-party charges are separate.'}</p>}
-    {(!!item.scope?.length||item.providerUrl)&&<details><summary>Service details</summary>
+    {!quote&&<CheckoutNotice text={notice}/>}
+    {(item.description||item.scope?.length||item.providerUrl)&&<details><summary>Service details</summary>
+      {item.description&&<p style={{whiteSpace:'pre-wrap'}}>{item.description}</p>}
       {!!item.scope?.length&&<ul className="package-scope">{item.scope.map((entry,index)=><li key={index}>{entry}</li>)}</ul>}
       {item.providerUrl&&<a className="link provider-link" href={item.providerUrl} target="_blank" rel="noopener noreferrer">View recommended provider</a>}
     </details>}
@@ -144,7 +148,7 @@ function CustomerAds({order,accessKey}){
   </section>;
 }
 
-function Order({order,accessKey,refresh,error,accepted,preferredCurrency}){
+function Order({notice,order,accessKey,refresh,error,accepted,preferredCurrency}){
   const [selection,setSelection]=useState('');
   if(!order)return <p className={error?'error':'quiet'}>{error||'Loading order…'}</p>;
   const paid=order.status==='paid';
@@ -158,12 +162,12 @@ function Order({order,accessKey,refresh,error,accepted,preferredCurrency}){
       {order.domain&&<ReceiptLine label="Domain" value={order.domain}/>}
       {order.years&&<ReceiptLine label="Requested term" value={order.years+(order.years===1?' year':' years')}/>}
       {(choice?.items??order.items)?.map((item,index)=><ReceiptLine key={index} label={item.name} value={money(item.amount,currency)}/>)}
-      {!!order.tax?.lines.length&&<><dt>Service fee before GST</dt><dd>{money(order.tax.subtotal,currency)}</dd>{order.tax.lines.map(line=><ReceiptLine key={line.label} label={line.label} value={money(line.amount,currency)}/>)}</>}
+      {paid&&!!order.tax?.lines.length&&<><dt>Service fee before GST</dt><dd>{money(order.tax.subtotal,currency)}</dd>{order.tax.lines.map(line=><ReceiptLine key={line.label} label={line.label} value={money(line.amount,currency)}/>)}</>}
       {amount!==null&&<><dt>{paid?'Amount received':'Total'}</dt><dd><strong>{money(amount,currency)}</strong></dd></>}
       {paid&&<><dt>Receipt email</dt><dd>{order.receipt==='preview'?'Simulated in demo mode':order.receipt==='sent'?'Accepted by email provider':'Pending delivery'}</dd></>}
     </dl></div>
     {order.status==='offered'&&<>
-      {choice&&<p className="quiet">This is the final price in {currency}. Any applicable GST is included.</p>}
+      <CheckoutNotice text={notice}/>
       {!!order.scope?.length&&<div className="receipt"><strong>Included scope</strong><ul className="package-scope">{order.scope.map((line,index)=><li key={index}>{line}</li>)}</ul></div>}
       <QuoteCheckout key={currency} order={order} choice={choice} accessKey={accessKey} accepted={accepted}/>
     </>}
@@ -299,7 +303,7 @@ export default function Store({initial,blogEnabled}) {
       <Image src={studio} alt="Two people reviewing a project on a laptop in a sunlit studio" preload sizes="(max-width: 800px) 95vw, (max-width: 1300px) 50vw, 610px"/>
     </section>
     <section className="wrap catalog" id="services">
-    <div className="section-head"><div><h2>Our services</h2><p>Choose a package or request a custom quote. We confirm third-party costs with you before purchase.</p></div></div>
+    <div className="section-head"><div><h2>Our services</h2><p>Choose a package or request a custom quote.</p></div></div>
     <div className="filters" aria-label="Service categories">{['',...categories].map(name=><button className="filter" key={name} aria-pressed={name===category} onClick={()=>{setCategory(name);setSubcategory('');}}>{name||'All services'}</button>)}</div>
     {subcategories.length>0&&<div className="filters" aria-label="Subcategories">{['',...subcategories].map(name=><button className="filter" key={name} aria-pressed={name===subcategory} onClick={()=>setSubcategory(name)}>{name||'All subcategories'}</button>)}</div>}
     {!shown.length&&<p className="empty">{loadMessage}</p>}
@@ -328,11 +332,11 @@ export default function Store({initial,blogEnabled}) {
     }}><input aria-label="Domain name" placeholder="yourbusiness.com" value={domain} onChange={event=>setDomain(event.target.value)} required/><button className="btn primary">Continue to domain setup</button></form>
     {problem&&<p className="error" role="alert">{problem}</p>}</div></section>
    </main>
-   <footer className="footer"><div className="wrap foot"><Brand/>{blogEnabled&&<a href="/blog">IT guides</a>}<div className="quiet"><CopyrightShortcut/> RelayWorks</div></div></footer>
+   <footer className="footer"><div className="wrap foot"><Brand/>{blogEnabled&&<a href="/blog">IT guides</a>}<small className="quiet">Prices and service availability are subject to change before order confirmation.</small><div className="quiet"><CopyrightShortcut/> RelayWorks</div></div></footer>
    </div>
-   {cart&&<Modal close={closePackage} title={cart.term==='quote'?'Request a quote':'Checkout'}><Cart key={cart.id} item={cart} currency={panel.currency} prices={currencies.filter(code=>cart.prices[code])} options={catalog.methods[panel.currency]||[]} indiaBilling={catalog.indiaBilling} changeCurrency={code=>setPanel({...panel,currency:code})} initialNote={panel.note} initialDomain={panel.domain} available={!catalog.preview} done={(key,order)=>{closePackage();setPanel({type:'order',key,order});}}/></Modal>}
+   {cart&&<Modal close={closePackage} title={cart.term==='quote'?'Request a quote':'Checkout'}><Cart notice={catalog.checkoutNotice} key={cart.id} item={cart} currency={panel.currency} prices={currencies.filter(code=>cart.prices[code])} options={catalog.methods[panel.currency]||[]} indiaBilling={catalog.indiaBilling} changeCurrency={code=>setPanel({...panel,currency:code})} initialNote={panel.note} initialDomain={panel.domain} available={!catalog.preview} done={(key,order)=>{closePackage();setPanel({type:'order',key,order});}}/></Modal>}
    {panel?.type==='missing-package'&&<Modal close={closePackage} title="Package unavailable"><p>This package is no longer listed. Browse current services below.</p></Modal>}
-   {panel?.type==='order'&&<Modal close={()=>setPanel(null)} title={panel.order?.status==='paid'?'Payment receipt':panel.order?.status==='pending'?'Payment':'Order details'}><Order key={panel.key} order={panel.order} accessKey={panel.key} error={panel.error} preferredCurrency={panel.preferredCurrency} refresh={()=>openOrder(panel.key)} accepted={order=>setPanel({...panel,order})}/></Modal>}
+   {panel?.type==='order'&&<Modal close={()=>setPanel(null)} title={panel.order?.status==='paid'?'Payment receipt':panel.order?.status==='pending'?'Payment':'Order details'}><Order notice={catalog.checkoutNotice} key={panel.key} order={panel.order} accessKey={panel.key} error={panel.error} preferredCurrency={panel.preferredCurrency} refresh={()=>openOrder(panel.key)} accepted={order=>setPanel({...panel,order})}/></Modal>}
    {panel?.type==='dashboard'&&<Modal close={()=>setPanel(null)} title="Your orders"><div className="stack">{panel.orders.length?panel.orders.map(order=><div className="order" key={order.key}><div><strong>{order.name}</strong><div className="quiet">{status[order.status]} · {order.id}</div></div><button className="btn outline" onClick={()=>openOrder(order.key)}>View</button></div>):<p className="empty">Orders placed in this browser appear here.</p>}</div></Modal>}
   </>;
 }
